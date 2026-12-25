@@ -65,7 +65,8 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 
 * `endle` for maintaining the excellent [readwisereader](https://github.com/Endle/readwisereader.koplugin) KOReader plugin
 * `tomtom800` for starting the [readwisereader](https://github.com/tomtom800/readwisereader) KOReader plugin!
+* And of courese, [KOReader](https://koreader.rocks/) for being amazing software!
 
-## License
+## Links
 
-[Development and tests](DEVELOPMENT.md) · [Security](SECURITY.md) · [AGPL v3](LICENSE) · [Attribution](NOTICE)
+[Development and tests](DEVELOPMENT.md), [Security](SECURITY.md), [AGPL v3](LICENSE), [Attribution](NOTICE)

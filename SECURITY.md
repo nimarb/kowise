@@ -1,5 +1,7 @@
 # Security
 
+Security is absolutely crucial to me. Please reach out if you notice anything!
+
 Report suspected issues through [GitHub private vulnerability reporting](https://github.com/nimarb/kowise/security/advisories/new). Include the KOWise version, KOReader build, device and steps using synthetic data. Omit tokens, signed URLs, personal documents, exports, screenshots of private material and live databases. Revoke any disclosed token through Readwise.
 
 ## On your device
