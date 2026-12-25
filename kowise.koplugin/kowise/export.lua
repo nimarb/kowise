@@ -1,8 +1,13 @@
 -- Stream a private, local Markdown backup. Only visible note text, the
 -- article title and local annotations are selected. No settings or URLs.
 local Export={}
+-- Keep article titles, passages and notes literal in Markdown viewers.
+local function literal(s)
+    s=s:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
+    return (s:gsub("\r\n","\n"):gsub("\r","\n"):gsub("([\\`*_{}%[%]()#+!|~%-])","\\%1"))
+end
 local function quote(s)
-    return "> "..s:gsub("\r\n","\n"):gsub("\n","\n> ").."\n\n"
+    return "> "..literal(s):gsub("\n","\n> ").."\n\n"
 end
 
 function Export.write(c,root,step)
@@ -23,7 +28,7 @@ function Export.write(c,root,step)
             if #docs==0 then break end
             for _,doc in ipairs(docs) do
                 after=doc.id
-                write("## "..doc.title:gsub("[\r\n]+"," ").."\n\n")
+                write("## "..literal(doc.title):gsub("\n+"," ").."\n\n")
                 if doc.notes and doc.notes~="" then write(quote(doc.notes)) end
                 local key=""
                 repeat

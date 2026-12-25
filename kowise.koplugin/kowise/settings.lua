@@ -41,12 +41,14 @@ function Settings:apply(data)
     lib.sort_orders,lib.saved_views=copy(lib.sort_orders),copy(lib.saved_views)
 end
 
+local limit=1024*1024
 local function read(path)
     local file,_,errno=io.open(path,"rb")
     if not file then return nil,errno==2 end
-    local raw=file:read("*a")
+    -- Portable settings contain tokens and preferences, never document data.
+    local raw=file:read(limit+1)
     file:close()
-    return raw,raw~=nil
+    return raw,raw~=nil and #raw<=limit
 end
 
 function Settings.open(path,edge,starter)
@@ -57,7 +59,7 @@ function Settings.open(path,edge,starter)
         -- Only a missing settings file permits first-install setup.
         local installing=starter and ok and not raw
         if installing then raw,ok=read(starter) end
-        if raw then
+        if ok and raw then
             local text=raw:gsub("^\239\187\191","")
             data=not text:find("%z") and require("rapidjson").decode(text)
         end
@@ -80,10 +82,18 @@ function Settings:save(data)
         assert(readable and latest==self.raw,"Kowise settings changed on disk")
         local raw=assert(require("rapidjson").encode(data,{pretty=true,sort_keys=true})).."\n"
         local util=require("ffi/util")
-        local tmp=self.path..".tmp"
-        local file=assert(io.open(tmp,"wb"))
-        local ok=file:write(raw) and file:flush() and util.fsyncOpenedFile(file,true)
-        if not file:close() or not ok or not os.rename(tmp,self.path) then
+        assert(#raw<=limit,"Kowise settings too large")
+        -- Exclusive creation with mode 0600 where supported. Never follow a
+        -- pre-existing temporary link or reopen the file by name to write.
+        local ffi=require("ffi")
+        require("ffi/posix_h")
+        local template=self.path..".tmp.XXXXXX"
+        local buf=ffi.new("char[?]",#template+1,template)
+        local fd=ffi.C.mkstemps(buf,0)
+        assert(fd>=0,"Could not create temporary settings")
+        local tmp=ffi.string(buf)
+        local ok=ffi.C.write(fd,raw,#raw)==#raw and util.fsyncOpenedFile(fd,true)
+        if ffi.C.close(fd)~=0 or not ok or not os.rename(tmp,self.path) then
             os.remove(tmp)
             error("Could not save Kowise settings")
         end

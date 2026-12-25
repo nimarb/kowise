@@ -1,5 +1,6 @@
 local json=require("dkjson")
 local Time=require("kowise/time")
+local Settings=require("kowise/settings")
 local Transport={}
 local base="https://readwise.io/api/v3/"
 local function encode(s)
@@ -33,15 +34,19 @@ function Transport.public(ip)
         and not (a==203 and b==0 and c==113)
 end
 function Transport.prepare(q,token)
-    local r={method="GET",headers={["User-Agent"]="Kowise/0.2",["Accept-Encoding"]="identity"}}
+    local r={method="GET",headers={["User-Agent"]="Kowise/1.0.0",["Accept-Encoding"]="identity"}}
     if q.op=="image" or q.op=="raw" then
-        if type(q.url)~="string" or q.url:find("[%c%s\\#]") then return end
+        if type(q.url)~="string" or #q.url>16384 or q.url:find("[%c%s\\#]") then return end
         local host,uri=q.url:match("^https://([%w%.%-]+)(/.*)$")
-        if not host or not host:match("%.[%a]+$") then return end
+        if not host or #host>253 or not host:match("%.[%a]+$") or host:sub(1,1)=="."
+            or host:find("..",1,true) then return end
+        for label in host:gmatch("[^.]+") do
+            if #label>63 or label:find("^%-") or label:find("%-$") then return end
+        end
         r.url,r.host,r.uri=q.url,host:lower(),uri
         return r
     end
-    if type(token)~="string" or token=="" or token:find("[%s%c]") then return end
+    if not Settings.validToken(token) then return end
     if q.id and not q.id:match("^[%w_%-]+$") then return end
     r.headers.Authorization="Token "..token
     r.host="readwise.io"
@@ -72,7 +77,7 @@ function Transport.prepare(q,token)
     return r
 end
 
-local function connection(host,ca)
+local function connection(host,ca,allowRead)
     local socket=require("socket")
     local ssl=require("ssl")
     local ip=socket.dns.toip(host)
@@ -94,7 +99,14 @@ local function connection(host,ca)
         if not san or not Transport.matches(host,san.dNSName) then tcp:close() error("TLS name mismatch") end
         return 1
     end
-    for _,method in ipairs({"send","receive","getfd","dirty"}) do
+    function adapter:receive(pattern,prefix)
+        if not allowRead(pattern) then
+            tcp:close()
+            return nil,"closed"
+        end
+        return tcp:receive(pattern,prefix)
+    end
+    for _,method in ipairs({"send","getfd","dirty"}) do
         adapter[method]=function(_,...) return tcp[method](tcp,...) end
     end
     return adapter
@@ -115,6 +127,16 @@ function Transport.fetch(q,token,ca)
     local hash=out and require("ffi/sha2").sha256()
     local n,chunks,stopped,start=0,{},nil,os.time()
     local cap=q.cap or 6*1024*1024
+    -- LuaSocket asks for an entire HTTP chunk before the sink sees any
+    -- bytes. Bound that read as well as cumulative writes. Fixed-size
+    -- reads may ask for one block even at EOF on close-delimited bodies.
+    local function allowRead(pattern)
+        if os.time()-start>(out and 180 or 60) then stopped="Timeout"
+        elseif type(pattern)=="number" and pattern>math.max(8192,cap-n) then
+            stopped="Response too large"
+        end
+        return not stopped
+    end
     local function sink(chunk)
         if not chunk then return 1 end
         n=n+#chunk
@@ -128,7 +150,7 @@ function Transport.fetch(q,token,ca)
     end
     local ok,res,code,headers=pcall(http.request,{
         url=r.url,uri=r.uri,method=r.method,headers=r.headers,redirect=false,
-        create=function() return connection(r.host,ca or "data/ca-bundle.crt") end,
+        create=function() return connection(r.host,ca or "data/ca-bundle.crt",allowRead) end,
         source=r.body and require("ltn12").source.string(r.body),sink=sink,
     })
     if out and not out:close() then stopped="Write failed" end

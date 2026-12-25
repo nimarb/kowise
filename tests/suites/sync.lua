@@ -296,3 +296,17 @@ test("Pending pages reach every change and highlight, uploads have independent l
     eq(c:status().edits,120)
     c:close()
 end)
+
+test("transport rejects placeholder credentials and malformed media hosts",function()
+    local t=helpers.transport
+    for _,token in ipairs({"YOUR_READWISE_ACCESS_TOKEN","abc\r\n","",string.rep("a",513)}) do
+        assert(not t.prepare({op="list"},token))
+    end
+    for _,host in ipairs({".example.org","test..example.org","-test.example.org",
+        "test-.example.org",string.rep("x",64)..".example.org"}) do
+        assert(not t.prepare({op="image",url="https://"..host.."/file"},"test"))
+    end
+    assert(not t.prepare({op="raw",url="https://cdn.example/"..string.rep("x",16384)},"test"))
+    local meta=dofile("kowise.koplugin/_meta.lua")
+    eq(t.prepare({op="list"},"test").headers["User-Agent"],"Kowise/"..meta.version)
+end)

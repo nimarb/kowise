@@ -18,8 +18,9 @@ PLUGIN = Path(__file__).resolve().parents[1] / "kowise.koplugin"
 CLIENT = r"""
 local base,plugin,port,ca,expected,case=unpack(arg)
 package.path=plugin.."/?.lua;"..base.."/common/?.lua;"..base.."/?.lua;"..package.path
-package.loaded["socket.score"]=require("socket.core")
-package.loaded["mime.mcore"]=require("mime.core")
+-- KOReader builds export score and mcore. Also support stock LuaSocket.
+if not pcall(require,"socket.score") then package.loaded["socket.score"]=require("socket.core") end
+if not pcall(require,"mime.mcore") then package.loaded["mime.mcore"]=require("mime.core") end
 local socket=require("socket")
 local test_socket=assert(socket.tcp())
 local methods=getmetatable(test_socket).__index
@@ -82,8 +83,11 @@ if case=="library" or case=="limited" then
     return
 end
 local q=case=="raw" and {op="raw",url="https://readwise.io/pdf?x=1%2F2&token=example",path="sample.part"}
-    or {op="list",page_size=1}
+    or {op="list",page_size=1,cap=1024}
 local res=require("kowise/transport").fetch(q,"dummy-test-token",ca)
+if case=="oversized-chunk" then
+    assert(res.oversize and res.bytes==0)
+end
 if case=="raw" then
     local h=assert(io.open(q.path,"rb"))
     local s=h:read("*a")
@@ -96,7 +100,10 @@ assert(res.code==tonumber(expected),tostring(res.code).." "..tostring(res.reason
 
 
 def openssl(*args):
-    subprocess.run(["openssl", *args], check=True, capture_output=True)
+    try:
+        subprocess.run(["openssl", *args], check=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(error.stderr.decode()) from error
 
 
 def check(temp, case, status, expected):
@@ -104,9 +111,28 @@ def check(temp, case, status, expected):
     openssl("req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
             "-subj", "/CN=" + host, "-keyout", "peer.key", "-out", "peer.csr")
     Path("ext").write_text(f"subjectAltName=DNS:{host}\nextendedKeyUsage=serverAuth\n")
-    openssl("x509", "-req", "-in", "peer.csr", "-CA", "test.crt", "-CAkey", "test.key",
-            "-CAcreateserial", "-out", "peer.crt", "-extfile", "ext",
-            *(["-not_before", "20200101000000Z", "-not_after", "20210101000000Z"] if case == "expired" else ["-days", "1"]))
+    if case == "expired":
+        # openssl x509 on Ubuntu 24.04 lacks -not_before and -not_after.
+        Path("index").touch()
+        Path("ca.cnf").write_text("""[ca]
+default_ca = local
+[local]
+database = index
+serial = serial
+new_certs_dir = .
+certificate = test.crt
+private_key = test.key
+default_md = sha256
+policy = names
+[names]
+commonName = supplied
+""")
+        openssl("ca", "-batch", "-config", "ca.cnf", "-rand_serial", "-in", "peer.csr",
+                "-out", "peer.crt", "-extfile", "ext", "-startdate", "20200101000000Z",
+                "-enddate", "20210101000000Z")
+    else:
+        openssl("x509", "-req", "-in", "peer.csr", "-CA", "test.crt", "-CAkey", "test.key",
+                "-CAcreateserial", "-out", "peer.crt", "-extfile", "ext", "-days", "1")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain("peer.crt", "peer.key")
     captured = []
@@ -165,7 +191,11 @@ def check(temp, case, status, expected):
                         reply += "Date: Fri, 18 Dec 2026 08:00:00 GMT\r\n"
                         if status == 302:
                             reply += "Location: https://readwise.io/redirected\r\n"
-                        peer.sendall((reply + "\r\n").encode() + body)
+                        if case == "oversized-chunk":
+                            # Reject the declared length before allocating or waiting for the payload.
+                            peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n")
+                        else:
+                            peer.sendall((reply + "\r\n").encode() + body)
             except (ssl.SSLError, ConnectionError):
                 pass
 
@@ -185,7 +215,7 @@ def check(temp, case, status, expected):
         if failures:
             raise failures[0]
         assert connected, "Client never attempted TLS"
-        if expected == 0:
+        if expected == 0 and case != "oversized-chunk":
             assert not captured, "A rejected peer received HTTP data"
         elif case in ("library", "limited"):
             assert len(captured) == 9
@@ -204,5 +234,5 @@ with tempfile.TemporaryDirectory() as d:
             "-nodes", "-subj", "/CN=Kowise test CA", "-addext", "basicConstraints=critical,CA:TRUE")
     for args in [("valid", 204, 204), ("wrong-name", 204, 0), ("expired", 204, 0),
                  ("untrusted", 204, 0), ("no-redirect", 302, 302), ("raw", 200, 200),
-                 ("library", 200, 200), ("limited", 200, 200)]:
+                 ("oversized-chunk", 200, 0), ("library", 200, 200), ("limited", 200, 200)]:
         check(Path.cwd(), *args)
