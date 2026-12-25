@@ -15,5 +15,10 @@ cd "$scratch"
 unset LUA_PATH
 sh tests/run.sh
 if [ "${KOWISE_TLS:-0}" = 1 ]; then
-    uv run --script tests/tls.py
+    # macOS strips DYLD_* when launching /bin/sh. Set the loader path here.
+    if [ "$(uname -s)" = Darwin ] && [ -d "$KOREADER_APP/Contents/koreader/libs" ]; then
+        export DYLD_LIBRARY_PATH="$KOREADER_APP/Contents/koreader/libs${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+        export LUA_CPATH="${LUA_CPATH:-$KOREADER_APP/Contents/koreader/common/?.so;;}"
+    fi
+    python3 tests/tls.py
 fi

@@ -1,18 +1,31 @@
 # Developing Kowise
 
-[User guide](README.md) · [Device implementation](spec/06-device-build.md) · [Design archive and research](spec/README.md)
+[User guide](README.md) · [Security](SECURITY.md) · [Releases](#releases)
 
 [main.lua](kowise.koplugin/main.lua) handles KOReader events and connects the active profile to the library. The [Lua modules](kowise.koplugin/kowise/) implement browsing, SQLite storage, transfers, article conversion and sync. The Kindle runs the Lua plugin inside KOReader. Development tools stay on your computer.
 
 ## Build
 
-Run commands from the repository root. Packaging needs `uv` and either `shasum` or `sha256sum`.
+Run commands from the repository root. Packaging needs Python 3.9+ and either `shasum` or `sha256sum`.
 
 ```sh
 ./build.sh
 ```
 
-[build.sh](build.sh) runs [the packager](scripts/package.py) through `uv`, verifies the SHA-256 checksum and writes `dist/kowise.koplugin.zip` and its `.sha256` file. The archive contains the listed Lua files, [LICENSE](LICENSE), [NOTICE](NOTICE) and a token-only `kowise.koplugin/kowise.json`. The packager validates the placeholder in the [full settings example](kowise.json.example) and copies only the token so device defaults apply. Add new plugin modules to the packager's allowlist and test the extracted archive before installing. Keep local credentials, profiles and generated packages out of Git.
+[build.sh](build.sh) runs [the packager](scripts/package.py) with Python 3, verifies the SHA-256 checksum and writes `dist/kowise.koplugin.zip` and its `.sha256` file. The archive contains the listed Lua files, [LICENSE](LICENSE), [NOTICE](NOTICE) and a token-only `kowise.koplugin/kowise.json`. The packager validates the placeholder in the [full settings example](kowise.json.example) and copies only the token so device defaults apply. Add new plugin modules to the packager's allowlist and test the extracted archive before installing. Keep local credentials, profiles and generated packages out of Git.
+
+## Releases
+
+Every PR targeting `main` must pass **Test packaged plugin** against the latest base. Resolve review threads before merging. The repository has one maintainer, so a separate approving PR review is optional. Review changes to the workflow, build scripts and test harness before approving a fork run or merging a PR.
+
+1. Update the version in [the plugin metadata](kowise.koplugin/_meta.lua) and the [HTTP user agent](kowise.koplugin/kowise/transport.lua) in a PR. Let CI pass and merge it.
+2. Open [Actions → Test and release](https://github.com/nimarb/kowise/actions/workflows/ci.yml), choose **Run workflow**, select `main` and enter the exact tag, e.g. `v1.0.0`. Keep the tag uncreated.
+3. After the tests pass, check the commit and artifact in the run. Within seven days, `nimarb` can select **Review deployments**, choose **release** and **Approve and deploy**. Reject unexpected requests.
+4. Verify the ZIP and SHA-256 file on the [release page](https://github.com/nimarb/kowise/releases). Published assets are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). Ship corrections under a new version.
+
+The [workflow](.github/workflows/ci.yml) tests the packaged code, checks the tag against its metadata and uploads the exact tested bytes. Only the approved job gets write access. It checks the checksum, merged PR and current `main` tip again. If `main` advances, start a new run. If publication fails after tag creation, retry only at the same commit and check for a leftover draft first.
+
+The GitHub `release` [environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) must stay restricted to the `main` branch with `nimarb` as required reviewer and admin bypass disabled. Self-review is enabled so the sole maintainer can approve a manual run. These controls cover this workflow. Use it for every release and keep repository write access limited, since direct manual release creation is separate.
 
 ## Mac preview
 
@@ -32,7 +45,11 @@ The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile.
 
 ## Running tests
 
-Use LuaJIT, native SQLite, `uv`, `unzip` and an unpacked [KOReader v2026.07.1 Kindle release](https://github.com/koreader/koreader/releases/tag/v2026.07.1). Point `KOREADER_ROOT` at the directory containing `frontend/`, `common/` and `ffi/`. The settings tests use the host's Lua RapidJSON module. The runner finds it in the [Mac preview app](#mac-preview) or via `LUA_CPATH`. The automated tests run without a Readwise account.
+On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. Set `RELEASE_TAG=v1.0.0` to check the packaged version too.
+
+### Other hosts
+
+Use LuaJIT, native SQLite, Python 3, `unzip` and an unpacked [KOReader v2026.07.1 Kindle release](https://github.com/koreader/koreader/releases/tag/v2026.07.1). Point `KOREADER_ROOT` at the directory containing `frontend/`, `common/` and `ffi/`. The settings tests use the host's Lua RapidJSON module. The runner finds it in the [Mac preview app](#mac-preview) or via `LUA_CPATH`. The automated tests run without a Readwise account.
 
 ```sh
 export KOREADER_ROOT=/absolute/path/to/koreader
@@ -47,11 +64,11 @@ KOWISE_STRESS=1 sh tests/package.sh
 
 ### Local TLS and sync
 
-Use host-native LuaSocket and LuaSec modules compatible with the release and an OpenSSL CLI supporting `x509 -not_before` and `-not_after`. Point `LUA_CPATH` at the directory containing the native modules.
+Use host-native LuaSocket and LuaSec modules compatible with the release and OpenSSL 3 or later. Point `LUA_CPATH` at the directory containing the native modules.
 
 ```sh
 export LUA_CPATH="/absolute/path/to/native/?.so;;"
-uv run --script tests/tls.py
+python3 tests/tls.py
 KOWISE_TLS=1 KOWISE_STRESS=1 sh tests/package.sh
 ```
 
@@ -79,4 +96,4 @@ With the preview app installed, run [the image checks](tests/resize.lua) against
 - **Portable settings** were checked offline in the macOS KOReader app. A 600 × 800 session saved a UI change to JSON. After a PC edit, a 1264 × 1680 session picked up the new sort order, preserved the saved view and switched from 50 previews and 5 downloads to 100 and 10.
 - **Read-only Reader test** authenticated and loaded 25 Inbox previews in one request. Reading fractions matched on all 25. None had tags, so the tag display and filter check used a temporary local tag. Native macOS KOReader reopened five downloaded articles offline and rendered 109 pages, 26 inline images and five covers. No account data was changed.
 - **Open macOS issue**. One background worker exited in the system resolver during the first live preview request. A manual retry completed. Three subsequent local worker checks succeeded. The cause remains open.
-- **Still pending** are live uploads and [physical Kindle checks](spec/06-device-build.md#hardware-checks-still-needed), including memory use, display refresh, suspend and connectivity changes. Desktop checks cannot measure those device behaviors.
+- **Still pending** are live uploads and physical Kindle checks, including memory use, display refresh, suspend and connectivity changes. Desktop checks cannot measure those device behaviors.

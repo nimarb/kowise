@@ -5,7 +5,12 @@ local app=os.getenv("KOREADER_APP") or "./.preview/KOReader.app"
 package.cpath=package.cpath..";"..app.."/Contents/koreader/common/?.so;/Applications/KOReader.app/Contents/koreader/common/?.so"
 local ffi = require("ffi")
 -- Run the shipping KOReader binding against the desktop's native SQLite.
-ffi.cdef("void free(void*);")
+ffi.cdef[[
+void free(void*);
+int mkstemps(char *, int);
+ssize_t write(int, const void *, size_t);
+int close(int);
+]]
 package.loaded["ffi/posix_h"] = true
 ffi.loadlib = function(lib) return ffi.load(lib) end
 

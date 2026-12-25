@@ -281,3 +281,16 @@ test("verification resumes after the last complete batch without needing a netwo
     eq(c:state("paused_job"),nil)
     c:close()
 end)
+
+test("Markdown backup escapes remote markup and keeps every note line quoted",function()
+    local c=catalog()
+    c:ingest({item("markup",{title="![cover](https://img.invalid/cover)",
+        notes="<img src='https://img.invalid/n'>\r# heading\r\n![[embed]]"})})
+    local result=require("kowise/export").write(c,os.getenv("KOWISE_TMPDIR"))
+    local file=assert(io.open(result.path,"rb"))
+    local body=file:read("*a")
+    file:close()
+    assert(not body:find("![",1,true) and not body:find("<img",1,true))
+    assert(body:find("\n> \\# heading\n> \\!",1,true))
+    c:close()
+end)

@@ -1,6 +1,6 @@
 # KOWise for KOReader
 
-KOWise a fully featured [KOReader](https://koreader.rocks) client for the [Readwise Reader](https://reader.readwise.com). It requires a paid Readwise subscription.
+KOWise is a [KOReader](https://koreader.rocks) client for the [Readwise Reader](https://reader.readwise.com). It requires a paid Readwise subscription.
 
 In KOWise, you can browse, read, save offline, tag, highlight etc. your articles/books/epubs/pdfs saved to readwise directly from your Kindle or other KOReader capable devices.
 
@@ -12,20 +12,22 @@ In KOWise, you can browse, read, save offline, tag, highlight etc. your articles
 ## Install
 
 1. Install a [compatible KOReader build](https://github.com/koreader/koreader/wiki/Installation-on-Kindle-devices). Kowise targets [v2026.07.1](https://github.com/koreader/koreader/releases/tag/v2026.07.1) or later but should also run on earlier versions.
-2. Download and extract the latest [`kowise.koplugin.zip`](https://github.com/nimarb/kowise/releases) on your computer. Copy the entire `kowise.koplugin` folder into `koreader/plugins/` on your device. Check for `koreader/plugins/kowise.koplugin/main.lua` with no extra folder level.
+2. Download the latest [`kowise.koplugin.zip`](https://github.com/nimarb/kowise/releases) on your computer. Verify the ZIP against `kowise.koplugin.zip.sha256` from the same release before extracting it. Copy the entire `kowise.koplugin` folder into `koreader/plugins/` on your device. Check for `koreader/plugins/kowise.koplugin/main.lua` with no extra folder level.
 3. Before opening Kowise for the first time, [paste your Readwise access token](https://readwise.io/access_token) into the `kowise.json` on the device. Keep the quotes. You can also enter it later in Kowise.
 4. Eject the Kindle and start KOReader. Open **Kowise → Open library**. If Kowise is missing, enable it in plugin management and restart KOReader.
 
 
 ## Development
 
-From the repository root, run `./build.sh` with `uv` and either `shasum` or `sha256sum` installed. It creates and verifies `dist/kowise.koplugin.zip`. Only KOReader and the extracted plugin are needed on the Kindle.
+From the repository root, run `./build.sh` with Python 3.9+ and either `shasum` or `sha256sum` installed. It creates and verifies `dist/kowise.koplugin.zip`. Only KOReader and the extracted plugin are needed on the Kindle.
 
 ### Mac preview
 
 With [KOReader.app in place](DEVELOPMENT.md#mac-preview), double-click [preview.command](preview.command) to try the library, reading view and transfer bar with fictional articles. The preview runs offline with sign-in disabled.
 
 ## Configuration
+
+KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Your token is stored in plain text. Keep this file and your library private. Settings files are limited to 1 MiB. Set `downloads.external` to `false` to skip publisher images, covers and fallback PDFs. See [Security](SECURITY.md) for details.
 
 | [kowise.json](kowise.json.example) option | Default | Description |
 |---|---|---|
@@ -61,9 +63,10 @@ With [KOReader.app in place](DEVELOPMENT.md#mac-preview), double-click [preview.
 
 ## Thank you
 
-* `endle` for maintaing the excellent [readwisereader](https://github.com/Endle/readwisereader.koplugin) KOReader plugin
+* `endle` for maintaining the excellent [readwisereader](https://github.com/Endle/readwisereader.koplugin) KOReader plugin
 * `tomtom800` for starting the [readwisereader](https://github.com/tomtom800/readwisereader) KOReader plugin!
+* And of courese, [KOReader](https://koreader.rocks/) for being amazing software!
 
-## License
+## Links
 
-[Development and tests](DEVELOPMENT.md) · [Design and research](spec/README.md) · [Browser prototype](spec/prototype.html) · [AGPL v3](LICENSE) · [Attribution](NOTICE)
+[Development and tests](DEVELOPMENT.md), [Security](SECURITY.md), [AGPL v3](LICENSE), [Attribution](NOTICE)

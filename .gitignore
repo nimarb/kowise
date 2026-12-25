@@ -7,6 +7,9 @@
 !.env.example
 readwise_api.key
 private_notes/
+Kowise-notes-*.md*
+*.sqlite
+*.sqlite-*
 kowise.json*
 !/kowise.json.example
 kowise.lua*

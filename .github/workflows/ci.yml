@@ -1,0 +1,98 @@
+name: Test and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag matching the plugin version (e.g. v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test packaged plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.package.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test the ZIP on KOReader
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash scripts/ci.sh
+      - name: Check release version
+        id: package
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Run releases from main'; exit 1; }
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a tag like v1.0.0'; exit 1; }
+          cd dist
+          echo "checksum=$(sha256sum kowise.koplugin.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Store tested package
+        id: upload
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kowise-${{ github.run_attempt }}
+          path: |
+            dist/kowise.koplugin.zip
+            dist/kowise.koplugin.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish ${{ inputs.tag }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: release
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.test.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish the tested main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          CHECKSUM: ${{ needs.test.outputs.checksum }}
+        run: |
+          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::Missing or invalid package checksum'; exit 1; }
+          [[ "$(sha256sum kowise.koplugin.zip)" == "$CHECKSUM  kowise.koplugin.zip" ]] || { echo '::error::ZIP differs from the tested package'; exit 1; }
+          [[ "$(cat kowise.koplugin.zip.sha256)" == "$CHECKSUM  kowise.koplugin.zip" ]] || { echo '::error::Invalid checksum file'; exit 1; }
+          api="repos/$GH_REPO"
+          gh api "$api/commits/$GITHUB_SHA/pulls" |
+            jq -e 'any(.[]; .merged_at and .base.ref == "main" and .base.repo.full_name == env.GH_REPO and .merge_commit_sha == env.GITHUB_SHA)'
+          [[ "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || { echo '::error::main has advanced. Start a new release run'; exit 1; }
+          # Create the tag atomically. Allow retry after an interrupted upload only at this SHA.
+          refs=$(gh api "$api/git/matching-refs/tags/$TAG")
+          existing=$(jq -r '.[] | select(.ref == "refs/tags/" + env.TAG) | .object.sha' <<< "$refs")
+          if [[ -z "$existing" ]]; then
+            gh api "$api/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          else
+            [[ "$existing" == "$GITHUB_SHA" ]] || { echo '::error::Tag already points to a different commit'; exit 1; }
+          fi
+          gh release create "$TAG" --verify-tag --title "KOWise $TAG" --generate-notes \
+            kowise.koplugin.zip kowise.koplugin.zip.sha256
