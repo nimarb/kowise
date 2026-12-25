@@ -1,0 +1,29 @@
+# Generated plugin packages
+/dist/
+
+# Readwise credentials and local KOReader data
+.env
+.env.*
+!.env.example
+readwise_api.key
+private_notes/
+kowise.json*
+!/kowise.json.example
+kowise.lua*
+*.db.json*
+settings/kowise/
+kowise-library/
+*.sdr/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+
+# Local tooling
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+
+# Isolated macOS preview, including its KOReader app and sample library
+/.preview/

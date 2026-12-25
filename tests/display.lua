@@ -1,0 +1,60 @@
+-- Real KOReader widget hierarchy, event routing and geometry. Stand-ins for
+-- the e-ink surface and text/image rendering on non-Kindle hosts.
+local D={w=1264,h=1680,items={}}
+package.path=os.getenv("KOREADER_ROOT").."/frontend/?.lua;"..package.path
+table.pack=table.pack or function(...) return {n=select("#",...),...} end
+package.loaded.gettext=function(s)return s end
+package.loaded.dbg={guard=function()end}
+package.loaded["ui/time"]={}
+package.loaded["ui/bidi"]={flipDirectionIfMirroredUILayout=function(d)return d end}
+package.loaded["ffi/blitbuffer"]={COLOR_BLACK="black",COLOR_WHITE="white",COLOR_GRAY="gray",COLOR_DARK_GRAY="gray"}
+local framebuffer=require("ffi/framebuffer")
+package.loaded.device={
+    screen={getWidth=function()return D.w end,getHeight=function()return D.h end,
+        scaleBySize=framebuffer.scaleBySize},
+    hasKeys=function() return false end, isTouchDevice=function() return true end,
+    canUseWAL=function() return true end,
+}
+package.loaded["ui/uimanager"]={
+    setDirty=function()end,show=function(_,w)D.shown=w end,
+    close=function(_,w)if w.onCloseWidget then w:onCloseWidget()end end,
+    nextTick=function(_,fn) fn() end,
+    scheduleIn=function(_,_,fn)D.later=fn end,
+}
+package.loaded["ui/font"]={getFace=function(_,font,point)
+    return {size=package.loaded.device.screen:scaleBySize(point)}
+end}
+local text={}
+function text:new(o)
+    function o:getSize()
+        return {w=math.min(self.max_width or self.width or 5000,#self.text*self.face.size*0.52),
+            h=self.height or math.ceil(self.face.size*1.35)}
+    end
+    function o:paintTo(_,x,y)
+        local box=self:getSize()
+        assert(x>=0 and y>=0 and x+box.w<=D.w+1 and y+box.h<=D.h+1,self.text)
+        table.insert(D.items,{text=self.text,x=x,y=y,w=box.w,h=box.h})
+    end
+    function o:free()end
+    return o
+end
+package.loaded["ui/widget/textwidget"]=text
+package.loaded["ui/widget/textboxwidget"]=text
+package.loaded["ui/widget/imagewidget"]={}
+function D.paint(w)
+    D.items={}
+    w:paintTo({paintRect=function()end},0,0)
+end
+function D.find(label)
+    for _,row in ipairs(D.items) do
+        if row.text==label then return row end
+    end
+    error("missing "..label)
+end
+function D.tap(w,label,action)
+    local box=D.find(label)
+    local pos=require("ui/geometry"):new{x=box.x+box.w/2,y=box.y+box.h/2,w=0,h=0}
+    assert(w:onGesture({ges=action or "tap",pos=pos}))
+    D.paint(w)
+end
+return D

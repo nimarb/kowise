@@ -1,0 +1,82 @@
+# Developing Kowise
+
+[User guide](README.md) · [Device implementation](spec/06-device-build.md) · [Design archive and research](spec/README.md)
+
+[main.lua](kowise.koplugin/main.lua) handles KOReader events and connects the active profile to the library. The [Lua modules](kowise.koplugin/kowise/) implement browsing, SQLite storage, transfers, article conversion and sync. The Kindle runs the Lua plugin inside KOReader. Development tools stay on your computer.
+
+## Build
+
+Run commands from the repository root. Packaging needs `uv` and either `shasum` or `sha256sum`.
+
+```sh
+./build.sh
+```
+
+[build.sh](build.sh) runs [the packager](scripts/package.py) through `uv`, verifies the SHA-256 checksum and writes `dist/kowise.koplugin.zip` and its `.sha256` file. The archive contains the listed Lua files, [LICENSE](LICENSE), [NOTICE](NOTICE) and a token-only `kowise.koplugin/kowise.json`. The packager validates the placeholder in the [full settings example](kowise.json.example) and copies only the token so device defaults apply. Add new plugin modules to the packager's allowlist and test the extracted archive before installing. Keep local credentials, profiles and generated packages out of Git.
+
+## Mac preview
+
+Install a macOS [KOReader build](https://github.com/koreader/koreader/releases/tag/ota) in `.preview/KOReader.app` or `/Applications/KOReader.app`. Alternatively, set `KOREADER_APP` to the app path. The preview was tested on Apple Silicon with `v2026.07.2-411-g0fddd7f`.
+
+```sh
+./preview.command
+./preview.command --fresh
+```
+
+The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile. The first command reuses `.preview/profile-v1/`. The second creates a separate profile. [The preview patch](scripts/preview.lua) seeds 14 fictional articles and disables account access.
+
+1. Open **The last train to the coast**. Its source contains oversized red text and an undersized heading. Check that the body size is consistent, then turn pages and highlight a passage.
+2. Use **Navigation → Kowise → Edit tags → Search tags**. Search for part of a tag, toggle a result, clear the search and tap **Done**. Reopen the menu, check the tag count and tap **Mark as read**. Verify the page stays open. Choose **Navigation → Return to KOWise** and check for 100% in the list. Try **••• → Archive article** and **Undo**, then select several articles across pages.
+3. Choose **Sync → Try transfer demo**. Turn pages during eight simulated downloads. Pause from the library or the reader menu.
+4. Resize the window and switch library tabs. Quit and reopen the same profile to check persistence.
+
+## Running tests
+
+Use LuaJIT, native SQLite, `uv`, `unzip` and an unpacked [KOReader v2026.07.1 Kindle release](https://github.com/koreader/koreader/releases/tag/v2026.07.1). Point `KOREADER_ROOT` at the directory containing `frontend/`, `common/` and `ffi/`. The settings tests use the host's Lua RapidJSON module. The runner finds it in the [Mac preview app](#mac-preview) or via `LUA_CPATH`. The automated tests run without a Readwise account.
+
+```sh
+export KOREADER_ROOT=/absolute/path/to/koreader
+sh tests/run.sh
+KOWISE_SUITE=operations sh tests/run.sh
+KOWISE_STRESS=1 sh tests/package.sh
+```
+
+- [The test runner](tests/run.lua) exercises the released plugin loader, events, SQLite binding, JSON, SHA-256, widget hierarchy, gestures and geometry. Test doubles provide the host lifecycle, fonts, drawing, radios and Reader replies. Use a filename from [tests/suites](tests/suites/) without its extension to run one suite.
+- [The package check](tests/package.sh) builds the ZIP, extracts it into a temporary directory and runs the tests there. Repeat with each target release directory.
+- `KOWISE_STRESS=1` adds [the catalog stress test](tests/suites/catalog.lua). It imports 50,000 synthetic documents into SQLite, reopens the database, checks navigation, search and filtering, and verifies that a 25-item refresh needs one metadata request.
+
+### Local TLS and sync
+
+Use host-native LuaSocket and LuaSec modules compatible with the release and an OpenSSL CLI supporting `x509 -not_before` and `-not_after`. Point `LUA_CPATH` at the directory containing the native modules.
+
+```sh
+export LUA_CPATH="/absolute/path/to/native/?.so;;"
+uv run --script tests/tls.py
+KOWISE_TLS=1 KOWISE_STRESS=1 sh tests/package.sh
+```
+
+[The TLS tests](tests/tls.py) use a temporary certificate authority, dummy credentials and a loopback server. They check authentication, certificate trust, expiration, hostnames, blocked redirects and binary downloads without authorization headers. Full and limited sync cases download an article, restart with pending archive and progress edits, verify both updates separately and pull a later reading position. The last command also runs these checks against the packaged plugin.
+
+### Native image codecs
+
+With the preview app installed, run [the image checks](tests/resize.lua) against KOReader's native libraries. They verify JPEG, transparent PNG and WebP resizing, proportions and white backgrounds.
+
+```sh
+(
+    root=$PWD
+    app=${KOREADER_APP:-"$root/.preview/KOReader.app"}
+    if [ ! -d "$app" ]; then app=/Applications/KOReader.app; fi
+    scratch=$(mktemp -d) || exit 1
+    trap 'rmdir "$scratch"' EXIT
+    cd "$app/Contents/koreader" || exit 1
+    DYLD_LIBRARY_PATH="$PWD/libs" luajit "$root/tests/resize.lua" "$root" "$scratch"
+)
+```
+
+## Verification results
+
+- **Desktop tests** used components from the Kindle, KindlePW2 and KindleHF packages on macOS. Layout checks covered 600 × 800, 758 × 1024, 1072 × 1448, 1236 × 1648 and 1264 × 1680 in both orientations using KOReader's framebuffer scaling and simulated drawing.
+- **Portable settings** were checked offline in the macOS KOReader app. A 600 × 800 session saved a UI change to JSON. After a PC edit, a 1264 × 1680 session picked up the new sort order, preserved the saved view and switched from 50 previews and 5 downloads to 100 and 10.
+- **Read-only Reader test** authenticated and loaded 25 Inbox previews in one request. Reading fractions matched on all 25. None had tags, so the tag display and filter check used a temporary local tag. Native macOS KOReader reopened five downloaded articles offline and rendered 109 pages, 26 inline images and five covers. No account data was changed.
+- **Open macOS issue**. One background worker exited in the system resolver during the first live preview request. A manual retry completed. Three subsequent local worker checks succeeded. The cause remains open.
+- **Still pending** are live uploads and [physical Kindle checks](spec/06-device-build.md#hardware-checks-still-needed), including memory use, display refresh, suspend and connectivity changes. Desktop checks cannot measure those device behaviors.

@@ -1,0 +1,38 @@
+{
+  "token": "YOUR_READWISE_ACCESS_TOKEN",
+  "library": {
+    "preview_limit": null,
+    "locations": ["inbox"],
+    "layout": "triage",
+    "index_article_text": false,
+    "saved_views": {},
+    "sort_orders": {}
+  },
+  "downloads": {
+    "per_sync": null,
+    "selection": "active",
+    "storage_mb": 0,
+    "article_mb": 7.5,
+    "images_mb": 6,
+    "original_mb": 32,
+    "covers": true,
+    "inline_images": true,
+    "external": true
+  },
+  "reading": {
+    "simplify_formatting": true,
+    "auto_archive": false,
+    "finish_tag": "",
+    "compact": false,
+    "large_text": false,
+    "continue_reading": true,
+    "swipe_left": "page",
+    "swipe_right": "page"
+  },
+  "sync": {
+    "offline": false,
+    "upload_edits": false,
+    "upload_highlights": false,
+    "reading_position": false
+  }
+}

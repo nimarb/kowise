@@ -1,0 +1,136 @@
+-- Only explicit edits go into the JSON. Resolve defaults once per change.
+local Options=require("kowise/options")
+local Sources=require("kowise/sources")
+local Settings={}
+Settings.__index=Settings
+
+local function object(t)
+    return type(t)=="table" and (getmetatable(t) or {}).__jsontype~="array"
+end
+local function copy(t)
+    local result=setmetatable({},{__jsontype="object"})
+    if object(t) then for key,v in pairs(t) do result[key]=v end end
+    return result
+end
+function Settings.validToken(s)
+    return type(s)=="string" and #s>0 and #s<=512 and s~="YOUR_READWISE_ACCESS_TOKEN" and not s:find("[%s%c]")
+end
+
+function Settings:apply(data)
+    self.data=data
+    self.token=Settings.validToken(data.token) and data.token or nil
+    self.library,self.downloads=copy(data.library),copy(data.downloads)
+    self.reading,self.sync=copy(data.reading),copy(data.sync)
+    self.reading.finish_tag=Options.tagName(self.reading.finish_tag)
+    for key,rule in pairs(Options.flags) do
+        local group=self[rule.group]
+        if type(group[key])~="boolean" then group[key]=rule.default==true end
+    end
+    for key,rule in pairs(Options.limits) do
+        local group=self[rule.group]
+        if not Options.validLimit(key,group[key]) then group[key]=self.small and rule.small or rule.default end
+    end
+    for _,key in ipairs({"swipe_left","swipe_right"}) do
+        if not Options.swipes[self.reading[key]] then self.reading[key]="page" end
+    end
+    local lib=self.library
+    if not Options.layouts[lib.layout] then lib.layout="triage" end
+    if not Options.scopes[self.downloads.selection] then self.downloads.selection="active" end
+    lib.index_article_text=lib.index_article_text==true
+    self.source=Sources.fromList(lib.locations)
+    lib.sort_orders,lib.saved_views=copy(lib.sort_orders),copy(lib.saved_views)
+end
+
+local function read(path)
+    local file,_,errno=io.open(path,"rb")
+    if not file then return nil,errno==2 end
+    local raw=file:read("*a")
+    file:close()
+    return raw,raw~=nil
+end
+
+function Settings.open(path,edge,starter)
+    local self=setmetatable({path=path,small=edge and edge<=1080},Settings)
+    local data={}
+    if path then
+        local raw,ok=read(path)
+        -- Only a missing settings file permits first-install setup.
+        local installing=starter and ok and not raw
+        if installing then raw,ok=read(starter) end
+        if raw then
+            local text=raw:gsub("^\239\187\191","")
+            data=not text:find("%z") and require("rapidjson").decode(text)
+        end
+        if not ok or not object(data) then
+            local name=installing and "kowise.koplugin/kowise.json" or "settings/kowise.json"
+            self.invalid="Could not read "..name..". Check the JSON on your computer and restart KOReader. The file was left unchanged."
+        elseif installing and raw and not os.rename(starter,path) then
+            self.invalid="Could not move kowise.koplugin/kowise.json to settings/kowise.json. Move it manually and restart KOReader."
+        end
+        self.raw=raw
+    end
+    self:apply(self.invalid and {} or data)
+    return self
+end
+
+function Settings:save(data)
+    assert(not self.invalid,self.invalid)
+    if self.path then
+        local latest,readable=read(self.path)
+        assert(readable and latest==self.raw,"Kowise settings changed on disk")
+        local raw=assert(require("rapidjson").encode(data,{pretty=true,sort_keys=true})).."\n"
+        local util=require("ffi/util")
+        local tmp=self.path..".tmp"
+        local file=assert(io.open(tmp,"wb"))
+        local ok=file:write(raw) and file:flush() and util.fsyncOpenedFile(file,true)
+        if not file:close() or not ok or not os.rename(tmp,self.path) then
+            os.remove(tmp)
+            error("Could not save Kowise settings")
+        end
+        util.fsyncDirectory(self.path)
+        self.raw=raw
+    end
+    self:apply(data)
+end
+
+function Settings:set(group,key,value)
+    local data=copy(self.data)
+    data[group]=copy(data[group])
+    data[group][key]=value
+    self:save(data)
+end
+
+function Settings:setToken(token)
+    assert(Settings.validToken(token))
+    if token==self.token then return end
+    local data=copy(self.data)
+    data.token,data.sync=token,copy(data.sync)
+    data.sync.upload_edits,data.sync.upload_highlights,data.sync.reading_position=false,false,false
+    self:save(data)
+end
+
+-- Keep page numbers, document IDs and screen geometry out of saved views.
+function Settings.view(v)
+    local view={}
+    for _,key in ipairs({"location","preset","category","tag","query","within"}) do
+        if type(v[key])=="string" then view[key]=v[key] end
+    end
+    if Options.scopes[v.scope] then view.scope=v.scope end
+    if Options.sorts[v.sort] then view.sort=v.sort end
+    if type(v.ready)=="boolean" then view.ready=v.ready end
+    if type(v.reverse)=="boolean" then view.reverse=v.reverse end
+    if view.location=="inbox" then view.location="new" end
+    return view
+end
+
+function Settings:saveEntry(key,name,value)
+    local entries=copy(self.library[key])
+    if key=="saved_views" and value then
+        value=Settings.view(value)
+        if value.location=="new" then value.location="inbox" end
+    end
+    entries[name]=value
+    self:set("library",key,entries)
+end
+
+return Settings

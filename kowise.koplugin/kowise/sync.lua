@@ -1,0 +1,411 @@
+local Sources=require("kowise/sources")
+local Options=require("kowise/options")
+local json=require("dkjson")
+local Sync={}
+Sync.__index=Sync
+
+function Sync.new(catalog,request)
+    return setmetatable({c=catalog,request=request},Sync)
+end
+
+local function validPage(response,field)
+    local data=response.data
+    if response.code~=200 or type(data)~="table" or type(data.results)~="table" or data.results==json.null then
+        return false
+    end
+    local mt=getmetatable(data.results)
+    if mt and mt.__jsontype=="object" then return false end
+    field=field or "id"
+    for _,row in ipairs(data.results) do
+        if type(row)~="table" or type(row[field])~="string" or row[field]=="" then return false end
+    end
+    return true
+end
+
+-- Tag names are independent of the article preview window. Publish each page
+-- offline, retaining old suggestions until the last page has been received.
+function Sync:refreshTags(plan)
+    local c=self.c
+    if plan.kind~="refresh" and plan.phase~="tags" and os.time()-(c:state("tags_updated") or 0)<86400 then return end
+    plan.phase="tags"
+    c:saveState("paused_job",plan)
+    local seen={}
+    repeat
+        local r=self.request({op="tags",cursor=plan.tagCursor,label="Updating tag list"})
+        if not validPage(r,"name") then return r.reason or "Invalid tag list" end
+        local cursor=r.data.nextPageCursor
+        if cursor==json.null or cursor=="" then cursor=nil end
+        if cursor then
+            if type(cursor)~="string" or cursor==plan.tagCursor or seen[cursor] then return "Invalid tag cursor" end
+            seen[cursor]=true
+        end
+        c.db:transaction(function()
+            if not plan.tagCursor then c.db:query("UPDATE reader_tags SET seen=0") end
+            for _,tag in ipairs(r.data.results) do
+                c.db:query("INSERT OR REPLACE INTO reader_tags VALUES(?,1)",tag.name)
+            end
+            if not cursor then
+                c.db:query("DELETE FROM reader_tags WHERE seen=0")
+                c:saveState("tags_updated",os.time())
+            end
+            plan.tagCursor=cursor
+            c:saveState("paused_job",plan)
+        end)
+    until not plan.tagCursor
+end
+
+function Sync:pull(full,advance,resuming,plan)
+    local c=self.c
+    local prev=c:state("last_sync")
+    local scan=not full and c:state("scan")
+    local cap=c.config.library.preview_limit
+    local source=cap>0 and c.config.source or nil
+    if scan and ((scan.cap or 0)~=cap or scan.source~=source) then scan=nil end
+    if advance and (cap==0 or scan and not (resuming and scan.batch and scan.batch>1)) then return "Finish the current sync first" end
+    if cap>0 and not scan then
+        scan=c:beginWindow(cap,source,advance)
+        if not scan then return "No further batch available" end
+    elseif not scan then
+        local after=not full and prev and prev.boundary
+        if prev and prev.audit and os.time()-prev.audit>604800 then after=nil end
+        scan={after=after or nil,count=0,seen={}}
+    end
+    -- Reader can interleave arbitrary numbers of Feed items and annotations.
+    -- Bound work even when none of the first pages contain library articles.
+    local pageBudget=math.ceil(cap/100)+3+(cap>0 and #scan.streams-1 or 0)
+    repeat
+        local stream,quota=scan,100
+        if cap>0 then stream,quota,scan.turn,scan.round=Sources.nextPage(scan) end
+        stream.seen=stream.seen or {}
+        local response=self.request({op="list",cursor=stream.cursor,after=scan.after,location=stream.location,
+            page_size=math.min(100,quota+(stream.skip or 0)),
+            completed=scan.count,total=cap,
+            label=cap>0 and ("Loading library · "..scan.count.." / "..cap)
+                or ("Updating library · "..scan.count.." received")})
+        if not validPage(response) then
+            if stream.cursor and (response.code==400 or response.code==410) then
+                c:saveState("scan",nil)
+                if scan.batch and scan.batch>1 then
+                    c:expireBatch()
+                    return "Batch expired. Sync now to refresh from the beginning."
+                end
+            end
+            return response.reason or "Invalid library page"
+        end
+        if cap==0 and not scan.cursor and response.date then
+            scan.boundary=os.date("!%Y-%m-%dT%H:%M:%SZ",response.date-300)
+        end
+        local data=response.data
+        local nextPage=data.nextPageCursor
+        if nextPage==json.null or nextPage=="" then nextPage=nil end
+        if nextPage and (type(nextPage)~="string" or nextPage==stream.cursor or stream.seen[nextPage]) then
+            c:saveState("scan",nil)
+            return "Invalid or repeated page cursor. Retry to restart the scan."
+        end
+        if not plan.cursorSaved then
+            plan.cursorSaved=true
+            c:saveState("paused_job",plan)
+        end
+        if cap>0 then
+            c:ingestWindow(data.results,scan,stream,quota,nextPage)
+            pageBudget=pageBudget-1
+            if pageBudget==0 and not scan.complete then
+                return nil,("Loaded %d of %d. Tap Resume to continue."):format(scan.count,cap)
+            end
+        else
+            if nextPage then scan.seen[nextPage]=true end
+            scan.cursor=nextPage
+            scan.count=scan.count+#data.results
+            scan.complete=not nextPage
+            if scan.complete then
+                scan.seen=nil
+                scan.audit=not scan.after and os.time() or (prev and prev.audit)
+            end
+            c:ingest(data.results,scan)
+        end
+    until scan.complete
+end
+
+function Sync:run(options)
+    local result={sent=0,ready=0,failed=0}
+    local plan=options.plan
+    local function phase(name)
+        plan.phase=name
+        self.c:saveState("paused_job",plan)
+    end
+    if plan.phase=="preview" then
+        result.error,result.partial=self:pull(options.full,options.next_batch,options.resuming,plan)
+        if result.error or result.partial or options.next_batch or options.metadata_only then return result end
+        phase("changes")
+    end
+    if options.progress then
+        local id=self.c:positionOutsideWindow(options.current)
+        if id then
+            local _,err=self:refresh(id)
+            if err then result.error=err return result end
+        end
+    end
+    if options.send or options.progress then
+        local remaining=10-(plan.edits or 0)
+        for _,op in ipairs(self.c:pendingEdits(options.send,options.progress,remaining)) do
+            local err=self:send(op,result)
+            if err then result.error=err return result end
+            plan.edits=(plan.edits or 0)+1
+            self.c:saveState("paused_job",plan)
+        end
+    end
+    if options.export then
+        local err=self:export(result,plan)
+        if err then result.error=err return result end
+    end
+    if options.files then
+        phase("files")
+        result.error=self:download(options,result)
+    end
+    return result
+end
+local function mergeTags(base,wanted,current)
+    local set,before={},{}
+    for _,tag in ipairs(current) do set[tag]=true end
+    for _,tag in ipairs(base) do before[tag]=true end
+    for _,tag in ipairs(wanted) do
+        if before[tag] then before[tag]=nil else set[tag]=true end
+    end
+    for tag in pairs(before) do set[tag]=nil end
+    local output={}
+    for tag in pairs(set) do output[#output+1]=tag end
+    table.sort(output)
+    return output
+end
+
+function Sync:refresh(id)
+    local response=self.request({op="get",id=id,label="Checking Reader before syncing"})
+    if not validPage(response) then return nil,response.reason or "Could not verify item" end
+    local raw=response.data.results[1]
+    if not raw or raw.id~=id or raw.parent_id and raw.parent_id~=json.null then return nil end
+    self.c:ingest({raw})
+    local current=self.c:detail(id).remote
+    if current.updated_at and current.updated_at~=raw.updated_at then return nil end
+    return current
+end
+
+function Sync:send(op,result)
+    local current,err=self:refresh(op.id)
+    if err then return err end
+    if not self.c:matchesChange(op) then return end
+    local value=current and current[op.field]
+    local observed=json.encode(value)
+    local function review(reason)
+        self.c:setChange(op,"review",reason,observed)
+    end
+    local function confirm()
+        self.c:confirmChange(op,current[op.field])
+        result.sent=result.sent+1
+    end
+    if value==nil then return review("Reader value unavailable or outdated") end
+    if observed==(op.sent or op.wanted) then return confirm() end
+    local desired=json.decode(op.wanted)
+    local progress=op.field=="reading_progress"
+    if progress and value>=desired-0.000001 then return confirm() end
+    if op.state=="sending" then return review("Previous request could not be verified") end
+    if op.field=="tags" and op.base~="null" then
+        desired=mergeTags(json.decode(op.base),desired,value)
+        if observed==json.encode(desired) then return confirm() end
+    elseif progress then
+        -- Both readers may have advanced offline. Keep the further position,
+        -- but don't undo an explicit reset on Reader without review.
+        if value<json.decode(op.base)-0.000001 then return review("Reader moved back") end
+    elseif observed~=op.base then
+        return review("Changed on another device")
+    end
+
+    local sent=json.encode(desired)
+    self.c:setChange(op,"sending",nil,observed,sent)
+    local response=self.request({op="patch",id=op.id,body={[op.field]=desired},label="Sending "..op.field})
+    if response.unstarted then self.c:unsent(op) return response.reason end
+    if response.code~=200 then
+        if response.code==400 or response.code==404 then return review("Reader rejected the edit") end
+        return response.reason or "Change awaiting verification"
+    end
+    current,err=self:refresh(op.id)
+    if err then return err end
+    observed=json.encode(current and current[op.field])
+    if observed==sent or progress and current and current.reading_progress
+        and current.reading_progress>=desired-0.000001 then return confirm() end
+    review("Reader returned a different value")
+end
+
+function Sync:download(options,result)
+    local plan,files=options.plan,options.files
+    local scope,list=plan.scope,plan.ids
+    files:recover()
+    local cap=self.c.config.library.preview_limit
+    local remaining=Options.downloadLimit(self.c.config,plan.limit)
+    local prior=plan.attempted or 0
+    local budget=remaining
+    remaining=math.max(0,remaining-prior)
+    local function attempted()
+        remaining=remaining-1
+        plan.attempted=prior+result.ready+result.failed
+        self.c:saveState("paused_job",plan)
+    end
+    if budget==math.huge then budget=nil end
+    if list then
+        budget=math.min(budget or math.huge,#list)
+    elseif budget then
+        local counts=files:counts(scope)
+        budget=math.min(budget,prior+counts.eligible)
+    end
+    local function take(raw)
+        local ok,reason=files:save(raw,self.request,options.process)
+        if not ok and (reason=="Paused" or reason=="Storage budget reached"
+            or reason=="Storage unavailable or low" or reason=="Write failed") then return reason end
+        if ok then result.ready=result.ready+1 else result.failed=result.failed+1 end
+        attempted()
+        if reason=="Paused" then return reason end
+    end
+    local function batches(location)
+        local key="body_scan_"..location
+        local state=self.c:state(key) or {seen={}}
+        repeat
+            local response=self.request({op="batch",location=location,cursor=state.cursor,
+                label="Preparing "..(location=="new" and "Inbox" or location).." · "..result.ready.." ready"})
+            if not validPage(response) then
+                if response.oversize or response.code==400 or response.code==410 then
+                    self.c:saveState(key,nil)
+                    break -- finish with individual requests
+                end
+                return response.reason or "Batch interrupted"
+            end
+            for _,raw in ipairs(response.data.results) do
+                if files:jobs(scope,1,raw.id)[1] then
+                    local err=take(raw)
+                    if err then return err end
+                    if remaining<=0 then return end
+                end
+            end
+            local cursor=response.data.nextPageCursor
+            if type(cursor)~="string" or cursor=="" or state.seen[cursor] then
+                self.c:saveState(key,nil)
+                break
+            end
+            state.seen[cursor]=true
+            state.cursor=cursor
+            self.c:saveState(key,state)
+        until remaining<=0
+    end
+    local tried={}
+    local i=0
+    local function nextJob()
+        if not list then return files:jobs(scope,1)[1] end
+        while i<#list do
+            i=i+1
+            local job=files:jobs(scope,1,list[i])[1]
+            if job then return job end
+        end
+    end
+    while remaining>0 do
+        local job=nextJob()
+        if not job then break end
+        if files:remaining()==0 then return 'Storage budget reached' end
+        local loc=job.location
+        -- A location batch has its own cursor. In limited mode it could walk
+        -- the entire account looking for a handful of particular IDs.
+        local dense=cap==0 and not list and remaining>=10 and (scope=="active" or scope=="library")
+            and (loc=="new" or loc=="later" or loc=="shortlist" or loc=="archive")
+            and not tried[loc] and (job.priority or 0)==0 and (job.pinned or 0)==0
+        if dense then
+            dense=files:dense(loc)
+            tried[loc]=true
+        end
+        if dense then
+            local err=batches(loc)
+            if err then return err end
+        else
+            local response=self.request({op="body",id=job.id,
+                completed=prior+result.ready+result.failed,total=budget,
+                label="Downloading · "..result.ready.." ready"})
+            if not validPage(response) and not response.oversize then return response.reason or "Download interrupted" end
+            local raw=not response.oversize and response.data.results[1]
+            if not raw or raw.id~=job.id then
+                files:fail(job.id,response.oversize and "Article exceeds size limit" or "No matching document in Reader")
+                result.failed=result.failed+1
+                attempted()
+            else
+                local err=take(raw)
+                if err then return err end
+            end
+        end
+    end
+end
+
+function Sync:exportMark(entry,result)
+    local c=self.c
+    -- A previous request may have yielded while this entry was edited.
+    if not c:matchesMark(entry) then return end
+    local function review()
+        c:markStatus(entry.key,"review")
+    end
+    if c:hasOtherMark(entry) then return review() end
+    local id=entry.external_id
+    if not id then
+        c:markStatus(entry.key,"sending")
+        local r=self.request({op="highlight",body={parent_id=entry.parent,content=entry.passage},
+            label="Sending highlight",stillValid=function()return c:matchesMark(entry,true)end})
+        if r.unstarted then c:markStatus(entry.key,"queued") return r.reason end
+        if (r.code~=200 and r.code~=201) or not r.data or type(r.data.id)~="string" then
+            review()
+            if r.code~=400 then return r.reason or "Highlight needs review" end
+        elseif r.code==200 then
+            -- An existing match may belong to a different occurrence.
+            -- Do not claim ownership of its note, even if it is blank.
+            c:markStatus(entry.key,"review",r.data.id)
+        else
+            id=r.data.id
+            c:markStatus(entry.key,"note",id,"")
+            entry.sent_note=""
+        end
+    end
+    if id and c:matchesMark(entry) then
+        local function read()
+            local r=self.request({op="get",id=id,label="Checking highlight"})
+            if not validPage(r) then return nil,r.reason or "Could not verify highlight" end
+            local row=r.data.results[1]
+            if not row or row.id~=id or row.parent_id~=entry.parent or row.category~="highlight" then return end
+            -- An ID and parent alone do not prove which occurrence was
+            -- linked. Missing, changed or conflicting text needs review.
+            if row.content~=entry.passage then return end
+            if row.notes==json.null then return "" end
+            if type(row.notes)=="string" then return row.notes end
+        end
+        local current,err=read()
+        if err then return err end
+        if not c:matchesMark(entry) then return end
+        if current~=entry.note and current==entry.sent_note and current~=nil then
+            c:markStatus(entry.key,"sending")
+            local r=self.request({op="patch",id=id,body={notes=entry.note},label="Sending highlight note",
+                stillValid=function()return c:matchesMark(entry,true)end})
+            if r.unstarted then c:markStatus(entry.key,"note") return r.reason end
+            if r.code~=200 then review() return r.reason or "Highlight needs review" end
+            current,err=read()
+            if err then return err end
+        end
+        if current==entry.note then
+            c:markStatus(entry.key,"sent",id,current)
+            result.sent=result.sent+1
+        else review() end
+    end
+end
+
+function Sync:export(result,plan)
+    -- A child may have been accepted even when KOReader was killed before receipt.
+    local remaining=5-(plan.marks or 0)
+    for _,entry in ipairs(self.c:pendingMarks(remaining)) do
+        local err=self:exportMark(entry,result)
+        if err then return err end
+        plan.marks=(plan.marks or 0)+1
+        self.c:saveState("paused_job",plan)
+    end
+end
+
+return Sync

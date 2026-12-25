@@ -1,0 +1,208 @@
+"""Exercise the actual LuaSocket/LuaSec transport against a loopback-only TLS peer.
+
+Use KOREADER_ROOT and LUA_CPATH with host-native builds of the KOReader
+dependencies. No API credentials, external DNS or system trust changes.
+"""
+import json
+import os
+import re
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+
+ROOT = Path(os.environ["KOREADER_ROOT"]).resolve()
+PLUGIN = Path(__file__).resolve().parents[1] / "kowise.koplugin"
+CLIENT = r"""
+local base,plugin,port,ca,expected,case=unpack(arg)
+package.path=plugin.."/?.lua;"..base.."/common/?.lua;"..base.."/?.lua;"..package.path
+package.loaded["socket.score"]=require("socket.core")
+package.loaded["mime.mcore"]=require("mime.core")
+local socket=require("socket")
+local test_socket=assert(socket.tcp())
+local methods=getmetatable(test_socket).__index
+local connect=methods.connect
+test_socket:close()
+methods.connect=function(self,ip,p)
+    assert(ip=="1.2.3.4" and p==443)
+    return connect(self,"127.0.0.1",tonumber(port))
+end
+socket.dns.toip=function(host)
+    assert(host=="readwise.io")
+    return "1.2.3.4"
+end
+if case=="library" or case=="limited" then
+    local ffi=require("ffi")
+    ffi.cdef("void free(void*);")
+    package.loaded["ffi/posix_h"]=true
+    ffi.loadlib=function(lib)return ffi.load(lib)end
+    local Catalog=require("kowise/catalog")
+    local Files=require("kowise/files")
+    local Sync=require("kowise/sync")
+    local Runner=require("kowise/runner")
+    local function request(q)
+        return require("kowise/transport").fetch(q,"dummy-test-token",ca)
+    end
+    local path_db=case..".db"
+    local settings=require("kowise/settings").open()
+    settings:set("library","locations",{"inbox","later","archive","shortlist"})
+    local c=Catalog.open(path_db,true,settings)
+    c.config:set("library","preview_limit",case=="limited" and 1 or 0)
+    local f=Files.new(c,".",function()return 1000000000 end)
+    local result=Sync.new(c,Runner.new(c,request)):run({plan={phase="preview",scope="active"},files=f})
+    assert(not result.error and result.ready==1,result.error or "Failed to fetch article")
+    local sync=c:state("last_sync")
+    if case=="limited" then
+        assert(sync.truncated and not sync.boundary and sync.count==1)
+    else
+        assert(sync.boundary=="2026-12-18T07:55:00Z")
+    end
+    local doc=c:page({location="new",tag="flight"}).rows[1]
+    local path=assert(f:readable(doc.id))
+    assert(doc.progress==0.25)
+    assert(f:verify({})==0)
+    c:edit(doc.id,"location","archive")
+    c.config:set("sync","reading_position",true)
+    c:capture(path,nil,0.625)
+    c:close()
+    c=Catalog.open(path_db,true,settings)
+    assert(c:page({location="archive",ready=true}).rows[1].id==doc.id)
+    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},send=true})
+    assert(result.sent==1 and c:status().edits==1,result.error or "Unconfirmed move")
+    assert(c:detail(doc.id).remote.location=="archive")
+    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},progress=true})
+    assert(result.sent==1 and c:status().edits==0,result.error or "Unconfirmed progress")
+    assert(c:detail(doc.id).progress==0.625)
+    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="preview"},progress=true})
+    assert(not result.error and c:detail(doc.id).fraction==0.8,"Reader advance missing")
+    assert(Files.new(c,".",function()return 1000000000 end):readable(doc.id)==path)
+    c:close()
+    return
+end
+local q=case=="raw" and {op="raw",url="https://readwise.io/pdf?x=1%2F2&token=example",path="sample.part"}
+    or {op="list",page_size=1}
+local res=require("kowise/transport").fetch(q,"dummy-test-token",ca)
+if case=="raw" then
+    local h=assert(io.open(q.path,"rb"))
+    local s=h:read("*a")
+    h:close()
+    assert(s=="%PDF-1.6\n\0\1\n%%EOF")
+    assert(res.bytes==#s and res.digest==require("ffi/sha2").sha256(s))
+end
+assert(res.code==tonumber(expected),tostring(res.code).." "..tostring(res.reason))
+"""
+
+
+def openssl(*args):
+    subprocess.run(["openssl", *args], check=True, capture_output=True)
+
+
+def check(temp, case, status, expected):
+    host = "mismatch.invalid" if case == "wrong-name" else "readwise.io"
+    openssl("req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-subj", "/CN=" + host, "-keyout", "peer.key", "-out", "peer.csr")
+    Path("ext").write_text(f"subjectAltName=DNS:{host}\nextendedKeyUsage=serverAuth\n")
+    openssl("x509", "-req", "-in", "peer.csr", "-CA", "test.crt", "-CAkey", "test.key",
+            "-CAcreateserial", "-out", "peer.crt", "-extfile", "ext",
+            *(["-not_before", "20200101000000Z", "-not_after", "20210101000000Z"] if case == "expired" else ["-days", "1"]))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("peer.crt", "peer.key")
+    captured = []
+    connected = []
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(2)
+        server.settimeout(4)
+
+        failures = []
+
+        def exchange(i):
+            try:
+                raw, _ = server.accept()
+                connected.append(True)
+                raw.settimeout(3)
+                with raw, ctx.wrap_socket(raw, server_side=True) as peer:
+                    data = bytearray()
+                    while b"\r\n\r\n" not in data:
+                        buf = peer.recv(8192)
+                        if not buf:
+                            break
+                        data.extend(buf)
+                    if data:
+                        header, _, payload = data.partition(b"\r\n\r\n")
+                        length = re.search(rb"content-length:\s*(\d+)", header.lower())
+                        if length:
+                            while len(payload) < int(length[1]):
+                                chunk = peer.recv(8192)
+                                if not chunk:
+                                    break
+                                payload.extend(chunk)
+                        captured.append(bytes(header).lower())
+                        body = b"%PDF-1.6\n\x00\x01\n%%EOF" if case == "raw" else b""
+                        if case in ("library", "limited"):
+                            assert b"authorization: token dummy-test-token" in captured[-1]
+                            doc = dict(id="fixture", title="Flight", category="article", notes=None, parent_id=None,
+                                       tags={"tag": {"name": "flight"}}, saved_at="2026-12-01T10:12:34Z",
+                                       location="archive" if i >= 4 else "new",
+                                       reading_progress=0.8 if i == 8 else 0.625 if i == 7 else 0.25)
+                            if i in (3, 6):
+                                assert captured[-1].startswith(b"patch /api/v3/update/fixture/ ")
+                                expected_patch = {"location": "archive"} if i == 3 else {"reading_progress": 0.625}
+                                assert json.loads(payload) == expected_patch
+                                body = b'{"id":"fixture"}'
+                            else:
+                                assert captured[-1].startswith(b"get /api/v3/list/?")
+                                if i == 0 and case == "limited":
+                                    assert b"get /api/v3/list/?limit=1 " in captured[-1]
+                                if i == 1:
+                                    assert b"withhtmlcontent=true" in captured[-1]
+                                    doc["html_content"] = "<p>A sample article.</p>"
+                                cursor = "do-not-read" if case == "limited" and i == 0 else None
+                                body = json.dumps(dict(results=[doc], nextPageCursor=cursor)).encode()
+                        reply = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\nConnection: close\r\n"
+                        reply += "Date: Fri, 18 Dec 2026 08:00:00 GMT\r\n"
+                        if status == 302:
+                            reply += "Location: https://readwise.io/redirected\r\n"
+                        peer.sendall((reply + "\r\n").encode() + body)
+            except (ssl.SSLError, ConnectionError):
+                pass
+
+        def serve():
+            try:
+                for i in range(9 if case in ("library", "limited") else 1):
+                    exchange(i)
+            except Exception as error:
+                failures.append(error)
+
+        worker = threading.Thread(target=serve)
+        worker.start()
+        ca = ROOT / "data/ca-bundle.crt" if case == "untrusted" else temp / "test.crt"
+        subprocess.run(["luajit", "-", ROOT, PLUGIN, str(server.getsockname()[1]), ca, str(expected), case],
+                       input=CLIENT, text=True, timeout=8, check=True)
+        worker.join()
+        if failures:
+            raise failures[0]
+        assert connected, "Client never attempted TLS"
+        if expected == 0:
+            assert not captured, "A rejected peer received HTTP data"
+        elif case in ("library", "limited"):
+            assert len(captured) == 9
+        elif case == "raw":
+            assert len(captured) == 1 and b"authorization:" not in captured[0]
+            assert b"get /pdf?x=1%2f2&token=example " in captured[0]
+        else:
+            assert len(captured) == 1 and b"authorization: token dummy-test-token" in captured[0]
+    print(case, "ok")
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-keyout", "test.key", "-out", "test.crt", "-days", "1",
+            "-nodes", "-subj", "/CN=Kowise test CA", "-addext", "basicConstraints=critical,CA:TRUE")
+    for args in [("valid", 204, 204), ("wrong-name", 204, 0), ("expired", 204, 0),
+                 ("untrusted", 204, 0), ("no-redirect", 302, 302), ("raw", 200, 200),
+                 ("library", 200, 200), ("limited", 200, 200)]:
+        check(Path.cwd(), *args)

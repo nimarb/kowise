@@ -1,0 +1,280 @@
+local Device=require("device")
+local Screen=Device.screen
+local UIManager=require("ui/uimanager")
+local InputContainer=require("ui/widget/container/inputcontainer")
+local Geom=require("ui/geometry")
+local GestureRange=require("ui/gesturerange")
+local BB=require("ffi/blitbuffer")
+local Text=require("ui/widget/textwidget")
+local Box=require("ui/widget/textboxwidget")
+local Image=require("ui/widget/imagewidget")
+local Font=require("ui/font")
+local BD=require("ui/bidi")
+local floor=math.floor
+
+local Panel=InputContainer:extend{covers_fullscreen=true,stop_events_propagation=true}
+local function scale(n) return Screen:scaleBySize(n) end
+
+function Panel:configure()
+    self.dimen=Geom:new{x=0,y=0,w=Screen:getWidth(),h=Screen:getHeight()}
+    if Device:hasKeys() then
+        self.key_events.Back={{Device.input.group.Back}}
+        self.key_events.NextPage={{Device.input.group.PgFwd}}
+        self.key_events.PrevPage={{Device.input.group.PgBack}}
+    end
+    for _,ges in ipairs({"Tap","Hold","Swipe"}) do
+        self.ges_events[ges]={GestureRange:new{ges=ges:lower(),range=self.dimen}}
+    end
+end
+
+function Panel:rebuild()
+    local h=self.dimen.h
+    local library=self.mode=="library"
+    local font=self.large and 1.18 or 1
+    self.factor=font
+    self.head,self.tabs,self.tools,self.foot=scale(59),scale(48),scale(46),scale(50)
+    self.resumeDoc=library and self:resumeCandidate()
+    self.stats=scale(32)
+    if library and self.picks then self.stats,self.tools=0,0 end
+    self.resumeH=self.resumeDoc and scale(48) or 0
+    self.start=self.head+(library and self.tabs+self.tools+self.stats+self.resumeH or self.mode=="tags" and self.tabs or 0)
+    self.transferH=(self.host.transfer or self.host.transferResult) and scale(41) or 0
+    local usable=h-self.start-self.foot-self.transferH
+    local height=library and (self.compact and 78 or 114) or 69
+    self.capacity=math.max(1,floor(usable/scale(height*font)))
+    self.rowh=floor(usable/self.capacity)
+    self.model=self:buildModel()
+    if self.shown then UIManager:setDirty(self,"ui") end
+end
+
+function Panel:updateTransfer(layout)
+    if self.closed then return end
+    if layout then self:rebuild() return end
+    local d=self.dimen
+    UIManager:setDirty(self,"ui",Geom:new{x=0,y=d.h-self.foot-self.transferH,w=d.w,h=self.transferH})
+end
+
+function Panel:onScreenResize()
+    self:configure()
+    self:rebuild()
+end
+function Panel:onShow()
+    self.shown=true
+    UIManager:setDirty(self,"flashui")
+end
+function Panel:onCloseWidget()
+    self.closed=true
+    if self.host.browser==self then self.host.browser=nil end
+    UIManager:setDirty(nil,"flashui")
+end
+function Panel:onNextPage() self:turn(1) return true end
+function Panel:onPrevPage() self:turn(-1) return true end
+function Panel:onSwipe(_,g)
+    local dir=BD.flipDirectionIfMirroredUILayout(g.direction)
+    if self.mode=="library" and not self.picks and g.pos and (g.direction=="west" or g.direction=="east") then
+        local i=floor((g.pos.y-self.start)/self.rowh)+1
+        local article=self.model.rows[i]
+        if article and article.article and self.catalog.config.reading[g.direction=="west" and "swipe_left" or "swipe_right"]~="page" then
+            self:invoke(function()self:swipeArticle(article.id,g.direction)end)
+            return true
+        end
+    end
+    if dir=="west" then self:turn(1)
+    elseif dir=="east" then self:turn(-1)
+    elseif dir=="south" then self:onBack() end
+    return true
+end
+function Panel:touch(pos,held)
+    for _,zone in ipairs(self.zones or {}) do
+        if pos.x>=zone.x and pos.x<zone.x+zone.w and pos.y>=zone.y and pos.y<zone.y+zone.h then
+            local action=held and zone.hold or zone.tap
+            if action and (not held or zone.hold) then self:invoke(action) end
+            return true
+        end
+    end
+    return true
+end
+function Panel:onTap(_,g) return self:touch(g.pos,false) end
+function Panel:onHold(_,g) return self:touch(g.pos,true) end
+
+local function label(bb,x,y,w,h,text,point,bold,align,multi)
+    local opt={text=tostring(text or ""):gsub("[\r\n\t]+"," "),face=Font:getFace("cfont",point),
+        padding=0,bold=bold or false,max_width=w}
+    local widget
+    if multi then
+        opt.width,opt.height=w,h
+        opt.height_adjust=true
+        opt.height_overflow_show_ellipsis=true
+        opt.line_height=0.25
+        widget=Box:new(opt)
+    else
+        widget=Text:new(opt)
+    end
+    local dim=widget:getSize()
+    local dx=align=="center" and (w-dim.w)/2 or 0
+    widget:paintTo(bb,floor(x+dx),floor(y+(h-dim.h)/2))
+    widget:free()
+end
+
+local function track(bb,x,y,w,state)
+    local height=math.max(2,scale(3))
+    bb:paintRect(x,y,w,height,BB.COLOR_GRAY)
+    local fraction=state.complete and 1 or 0
+    if state.total and state.total>0 then fraction=math.min(1,state.completed/state.total) end
+    -- Unknown lengths have a fixed leading marker, never an animation.
+    bb:paintRect(x,y,math.max(scale(6),floor(w*fraction)),height,BB.COLOR_BLACK)
+end
+
+-- This is a ReaderView paint module, not an input widget. Use spare page
+-- margin for the label, falling back to an edge line on tight layouts.
+local function readerRect(view)
+    local w,h=Screen:getWidth(),Screen:getHeight()
+    local height=scale(15)
+    local doc=view.document
+    if view.view_mode=="page" and doc and doc.getPageMargins then
+        local margins=doc:getPageMargins()
+        local footer=view.footer_visible and view.footer:getHeight() or 0
+        if margins.bottom-footer>=height then
+            return Geom:new{x=0,y=h-footer-height,w=w,h=height}
+        elseif margins.top>=height then
+            return Geom:new{x=0,y=0,w=w,h=height}
+        end
+    end
+    return Geom:new{x=0,y=0,w=w,h=math.max(2,scale(3))}
+end
+
+function Panel.readerBar(host)
+    local view=host.ui.view
+    if not view or not view.registerViewModule then return end
+    local bar={host=host}
+    function bar:paintTo(bb,x,y)
+        local state=self.host.transfer or self.host.transferResult
+        if not state then return end
+        local r=readerRect(self.view)
+        if r.h>scale(4) then
+            local pad=scale(22)
+            local length=floor(r.w*0.25)
+            track(bb,x+pad,y+r.y+floor((r.h-scale(3))/2),length,state)
+            label(bb,x+pad*2+length,y+r.y,r.w-pad*3-length,r.h,"Kowise · "..state.text,10,true)
+        else
+            track(bb,x,y+r.y,r.w,state)
+        end
+    end
+    function bar:refresh()
+        if self.host.ui.document and not self.host.browser then
+            UIManager:setDirty(self.view.dialog or self.host.ui,"ui",readerRect(self.view))
+        end
+    end
+    view:registerViewModule("kowise_transfer",bar)
+    return bar
+end
+
+local function drawCover(bb,file,x,y,w,h)
+    local image=Image:new{file=file,width=w,height=h,scale_factor=0,alpha=true}
+    image:paintTo(bb,x,y)
+    image:free()
+end
+
+function Panel:paintTo(bb,x,y)
+    local w,h=self.dimen.w,self.dimen.h
+    local m=self.model
+    local pad=scale(16)
+    local thin=math.max(1,scale(0.65))
+    local heavy=scale(2)
+    self.zones={}
+    local function hit(left,top,width,height,tap,hold)
+        self.zones[#self.zones+1]={x=left,y=top,w=width,h=height,tap=tap,hold=hold}
+    end
+    local function line(top,strong)
+        bb:paintRect(x,top,w,strong and heavy or thin,strong and BB.COLOR_BLACK or BB.COLOR_GRAY)
+    end
+    local function bar(buttons,top,height,points)
+        local at=x
+        for i,b in ipairs(buttons) do
+            local width=i==#buttons and x+w-at or floor(w*(b.width or 1/#buttons))
+            label(bb,at+thin,top,width-2*thin,height,b.text,b.font or points,b.active or b.bold,"center")
+            if b.active then bb:paintRect(at+pad,top+height-scale(4),width-2*pad,scale(4),BB.COLOR_BLACK) end
+            hit(at,top,width,height,b.tap,b.hold)
+            at=at+width
+        end
+    end
+    bb:paintRect(x,y,w,h,BB.COLOR_WHITE)
+    bar(m.header,y,self.head,18)
+    line(y+self.head,true)
+    if m.tabs then
+        bar(m.tabs,y+self.head,self.tabs,18)
+        line(y+self.head+self.tabs)
+        local top=y+self.head+self.tabs
+        if m.stats then
+            bar(m.tools,top,self.tools,16)
+            top=top+self.tools
+            line(top)
+            bar(m.stats,top,self.stats,14)
+            top=top+self.stats
+        end
+        if m.resume then
+            line(top)
+            bar(m.resume,top,self.resumeH,17)
+        end
+        line(y+self.start,true)
+    end
+    if #m.rows==0 then
+        local middle=y+self.start+floor((h-self.start-self.foot-self.transferH)/2)
+        label(bb,x+pad,middle-scale(50),w-2*pad,scale(43),m.empty or "No matches",22,true,"center")
+        label(bb,x+pad,middle,w-2*pad,scale(40),m.hint or "Back to library",16,false,"center")
+        hit(x,y+self.start,w,h-self.start-self.foot-self.transferH,m.emptyTap)
+    end
+    for i,r in ipairs(m.rows) do
+        local top=y+self.start+(i-1)*self.rowh
+        local rh=self.rowh
+        local side=scale(55)
+        local left=x+pad
+        if r.cover and not self.compact then
+            local cw=math.min(floor(w*0.13),floor(rh*0.6))
+            local ch=floor(cw*1.22)
+            if pcall(drawCover,bb,r.cover,left,top+floor((rh-ch)/2),cw,ch) then left=left+cw+pad end
+        end
+        local width=w-(left-x)-side
+        local f=self.factor
+        local meta=scale(24*f)
+        local room=r.article and not self.compact
+        local rest=r.sub and (room and 2 or 1)*meta or 0
+        local available=rh-rest-scale(10)
+        label(bb,left,top+scale(5),width,available,r.title,floor((room and 21 or 18)*f),true,nil,room)
+        if r.sub then label(bb,left,top+rh-rest-scale(5),width,meta,r.sub,floor(15*f)) end
+        if room then
+            label(bb,left,top+rh-meta-scale(5),width,meta,r.tags,floor(14*f),true)
+        end
+        if not r.checkbox then
+            label(bb,x+w-side,top,side,rh-(r.percent and meta or 0),r.article and "•••" or "›",18,true,"center")
+        end
+        if r.percent then
+            label(bb,x+w-side,top+rh-meta-scale(5),side,meta,r.percent,13,false,"center")
+        end
+        if r.more then
+            hit(x+w-side,top,side,rh,r.more,r.more)
+            hit(x,top,w-side,rh,r.tap,r.more)
+        else hit(x,top,w,rh,r.tap,r.hold) end
+        line(top+rh)
+    end
+    local state=self.host.transfer or self.host.transferResult
+    if state and self.transferH>0 then
+        local top=y+h-self.foot-self.transferH
+        local control=scale(96)
+        track(bb,x,top,w,state)
+        label(bb,x+pad,top+heavy,w-control-2*pad,self.transferH-heavy,state.text,15,true)
+        label(bb,x+w-control,top+heavy,control,self.transferH-heavy,state.cleanup and "Review" or state.resumable and "Resume" or state.finished and "Dismiss" or "Pause",16,true,"center")
+        hit(x+w-control,top,control,self.transferH,function()
+            if state.cleanup then self:push("storage")
+            elseif state.resumable then self.host:resumeTransfer()
+            elseif state.finished then self.host:dismissTransfer() else self.host:pauseTransfer() end
+        end)
+        hit(x,top,w-control,self.transferH,function()
+            if self.mode~="sync" then self:push("sync") end
+        end)
+    end
+    line(y+h-self.foot,true)
+    bar(m.footer,y+h-self.foot,self.foot,16)
+end
+
+return Panel

@@ -1,0 +1,283 @@
+local helpers=...
+local test,eq,item,catalog=helpers.test,helpers.eq,helpers.item,helpers.catalog
+local sync,listed,display,machine=helpers.sync,helpers.listed,helpers.display,helpers.machine
+
+test("Resume retains metadata-only intent before or after a cursor checkpoint across restart",function()
+    for _,stop in ipairs({1,2}) do
+        local path=os.getenv("KOWISE_TMPDIR").."/intent"..stop..".db"
+        local c=catalog(path)
+        c.config:set("library","preview_limit",2)
+        c.config:set("library","locations",{"inbox","later"})
+        c.config:set("sync","upload_edits",true)
+        sync(c,function(q)return listed({item(q.location.."1",{location=q.location})},q.location.."2")end)
+        c:edit("new1","notes","pending")
+        local calls={}
+        helpers.transport.fetch=function(q)
+            calls[#calls+1]=q.op..":"..tostring(q.cursor)
+            if #calls==stop then return {code=0,reason="Paused"} end
+            return listed({item(q.location.."2",{location=q.location})},q.location.."3")
+        end
+        local host=machine(c)
+        host:start(host.browser,"load_next")
+        eq(c:state("paused_job").kind,"load_next")
+        c:close()
+        c=catalog(path)
+        host=machine(c)
+        display.tap(host.browser,"Resume")
+        eq(c:batchState().number,2)
+        eq(c:state("paused_job"),nil)
+        eq(c:status().edits,1)
+        eq(table.concat(calls,","),stop==1 and "list:new2,list:new2,list:later2" or "list:new2,list:later2,list:later2")
+        c:close()
+    end
+end)
+
+test("resume only allows uploads enabled both at start and at resume",function()
+    local c=catalog()
+    local ops=require("kowise/operations")
+    for setting,option in pairs({upload_edits="send",upload_highlights="export",reading_position="progress"}) do
+        for _,before in ipairs({false,true}) do
+            c.config:set("sync",setting,before)
+            local plan=ops.new(c,"sync")
+            for _,after in ipairs({false,true}) do
+                c.config:set("sync",setting,after)
+                eq(ops.options({catalog=c},plan,true)[option],before and after)
+            end
+        end
+        c.config:set("sync",setting,false)
+    end
+    c:close()
+end)
+
+test("tag sync resumes after restart without reloading articles or losing cached names",function()
+    local path=os.getenv("KOWISE_TMPDIR").."/tag-sync.db"
+    local c=catalog(path)
+    c.config:set("downloads","selection","manual")
+    c.config:set("library","preview_limit",1)
+    local pages,articles=0,0
+    helpers.transport.fetch=function(q,token)
+        if q.op=="list" then
+            articles=articles+1
+            return listed({item("one",{tags={"Local"}})})
+        end
+        eq(q.op,"tags")
+        pages=pages+1
+        local r=helpers.transport.prepare(q,token)
+        eq(r.method,"GET")
+        local base="https://readwise.io/api/v3/tags/"
+        if pages==1 then return listed({{name="Old"}}) end
+        if pages==2 then
+            eq(r.url,base)
+            return listed({{name="Local"},{key="other-tag",name="Other tag"}},"next/+")
+        end
+        eq(r.url,base.."?pageCursor=next%2F%2B")
+        if pages==3 then return {code=0,reason="Paused"} end
+        return listed({{name="Last"}})
+    end
+    local h=machine(c)
+    h:start(h.browser,"sync")
+    eq(#c:tagSuggestions(nil,nil,1,5),2)
+    h:start(h.browser,"refresh")
+    eq(c:state("paused_job").phase,"tags")
+    eq(#c:tagSuggestions(nil,nil,1,5),3)
+    c:close()
+    c=catalog(path)
+    h=machine(c)
+    h:resumeTransfer()
+    eq(c:state("paused_job"),nil)
+    eq(articles,2)
+    eq(pages,4)
+    eq(#c:tagSuggestions(nil,nil,1,5),3)
+    eq(#c:tagSuggestions(nil,"old",1,5),0)
+    eq(c:tagSuggestions(nil,"ther",1,5)[1].name,"Other tag")
+    eq(#c:tags({},nil,1,5),1)
+    eq(c:page({}).count,1)
+    c:close()
+end)
+
+test("resuming a paused selection retains ID order and the original file budget",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/resume-files.db")
+    local h=machine(c)
+    local calls={}
+    c.config:set("downloads","per_sync",2)
+    c.config:set("sync","upload_edits",true)
+    c:ingest({item("a"),item("b"),item("c")})
+    c:edit("a","notes","pending")
+    helpers.transport.fetch=function(q)
+        eq(q.op,"body")
+        calls[#calls+1]=q.id
+        if #calls==2 then return {code=0,reason="Paused"} end
+        return listed({item(q.id,{html_content="Text"})})
+    end
+    local ids=h.files:enqueue({"b","a","c"})
+    h:start(h.browser,"download",ids)
+    eq(c:state("paused_job").attempted,1)
+    display.paint(h.browser)
+    assert(display.find("Resume"))
+    h:resumeTransfer()
+    eq(table.concat(calls,","),"b,a,a")
+    eq(c:state("paused_job"),nil)
+    eq(c:detail("c").state,"queued")
+    eq(c:status().edits,1)
+    c:close()
+end)
+
+test("offline preparation retries and verifies only the selection without uploading",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/prepare.db")
+    local h=machine(c)
+    c.config:set("sync","upload_edits",true)
+    c:ingest({item("trip"),item("archived",{location="archive"})})
+    h.files:fail("trip","network")
+    h.files:fail("archived","network")
+    c:edit("trip","notes","pending")
+    local calls=0
+    helpers.transport.fetch=function(q)
+        calls=calls+1
+        eq(q.op,"body")
+        eq(q.id,"trip")
+        return listed({item(q.id,{html_content="Text"})})
+    end
+    display.tap(h.browser,"Sync","hold")
+    display.tap(h.browser,"Prepare for offline reading")
+    eq(calls,1)
+    eq(c:state("last_transfer").kind,"prepare")
+    assert(h.transferResult.text:find("1 checked"))
+    eq(c:state("last_success"),nil)
+    eq(c:status().edits,1)
+    assert(h.files:readable("trip"))
+    eq(c:detail("archived").state,"failed")
+    c.config:set("sync","offline",true)
+    h:start(h.browser,"prepare")
+    eq(calls,1)
+    eq(c:state("paused_job"),nil)
+    c:close()
+end)
+
+test("a profile storage budget pauses before overflow and offers manual cleanup",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/quota.db")
+    local h=machine(c)
+    c.config:set("downloads","storage_mb",0.1)
+    helpers.transport.fetch=function(q)return listed({item(q.id,{html_content=string.rep("x",70000)})}) end
+    c:ingest({item("quota1"),item("quota2")})
+    h:start(h.browser,"download",h.files:enqueue({"quota1","quota2"}))
+    assert(h.files:readable("quota1"))
+    eq(h.files:readable("quota2"),nil)
+    eq(h.transferResult.text,"Storage budget reached")
+    assert(h.files:usage()<=104858)
+    display.paint(h.browser)
+    display.tap(h.browser,"Review")
+    eq(h.browser.mode,"storage")
+    c.config:set("downloads","storage_mb",1)
+    h:resumeTransfer()
+    assert(h.files:readable("quota2"))
+    assert(h.files:readable("quota1"))
+    eq(c:state("paused_job"),nil)
+    c:close()
+end)
+
+test("Markdown backup is local, repeatable and contains only document notes and local passages",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/backup.db")
+    local h=machine(c)
+    c.config:set("sync","offline",true)
+    local d=item("backup",{html_content="Text",title="Title of book"})
+    c:ingest({d,{id="remote-only",category="highlight",parent_id=d.id,content="Another person's passage"}})
+    c:edit(d.id,"notes","local draft")
+    assert(h.files:save(d))
+    c:capture(h.files:readable(d.id),{{text="My quote",note="first\nsecond",pos0="a",drawer="lighten"}},0.1)
+    h:start(h.browser,"export")
+    local path=c:state("last_export")
+    assert(path:match("%.md$"))
+    local file=assert(io.open(path,"rb"))
+    local body=file:read("*a")
+    file:close()
+    for _,text in ipairs({"Title of book","local draft","My quote","first\n> second"}) do assert(body:find(text,1,true)) end
+    for _,text in ipairs({"Another person's passage","test-token",h.files.root}) do assert(not body:find(text,1,true)) end
+    h:start(h.browser,"export")
+    assert(path~=c:state("last_export"))
+    eq(c:status().localOnly,2)
+    eq(c:status().pending,0)
+    eq(c:status().edits,1)
+    c:close()
+end)
+
+test("diagnostics distinguish local, enabled, and conflicted edits and persist successful sync",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/diagnostics.db")
+    local h=machine(c)
+    local d=item("log",{html_content="Text"})
+    helpers.transport.fetch=function(q)return listed({d})end
+    c.config:set("downloads","selection","manual")
+    h:start(h.browser,"sync")
+    local record=c:state("last_success")
+    assert(record and record.time)
+    c:edit(d.id,"notes","offline changes")
+    eq(c:status().localOnly,1)
+    eq(c:status().pending,0)
+    c.config:set("sync","upload_edits",true)
+    eq(c:status().waiting,1)
+    c:setChange(helpers.firstChange(c),"review","Changed remotely")
+    c.config:set("sync","upload_edits",false)
+    eq(c:status().review,1)
+    eq(c:status().pending,1)
+    c:saveState("cooldown",os.time()+20)
+    h:start(h.browser,"sync")
+    eq(c:state("last_success").time,record.time)
+    assert(c:state("last_transfer").message:find("Resume in"))
+    h.browser:push("diagnostics")
+    display.paint(h.browser)
+    display.find("Last successful sync")
+    display.find("Retry failed downloads")
+    assert(h.browser.model.rows[3].sub:find("Wait"))
+    c:close()
+end)
+
+test("discarding a partial next batch keeps the published batch and drops its cursor",function()
+    local c=catalog()
+    c.config:set("library","preview_limit",2)
+    c.config:set("library","locations",{"inbox","later"})
+    sync(c,function(q)return listed({item(q.location.."1",{location=q.location})},q.location.."2")end)
+    local ops=require("kowise/operations")
+    local plan=ops.new(c,"load_next")
+    local r=sync(c,function(q)
+        if q.location=="later" then return {code=0,reason="Paused"} end
+        return listed({item("new2")},"new3")
+    end,ops.options({catalog=c},plan))
+    eq(r.error,"Paused")
+    assert(c:state("paused_job"))
+    ops.discard(c)
+    assert(not c:state("scan"))
+    eq(c:state("paused_job"),nil)
+    eq(c:batchState().number,1)
+    assert(c:batchState().more)
+    sync(c,function(q)
+        eq(q.cursor,nil)
+        return listed({item("fresh"..q.location,{location=q.location})})
+    end)
+    eq(c:batchState().number,1)
+    c:close()
+end)
+
+test("verification resumes after the last complete batch without needing a network",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/verify-resume.db")
+    local h=machine(c)
+    c.config:set("sync","offline",true)
+    for i=1,35 do
+        local d=item("copy"..i,{html_content="Ready"})
+        c:ingest({d})
+        assert(h.files:save(d))
+    end
+    local plan=require("kowise/operations").new(c,"verify")
+    local _,err=h.files:verify(plan,function(rows,n)
+        if n>0 then return end
+        return {}
+    end)
+    eq(err,"Paused")
+    eq(c:state("paused_job").checked,32)
+    c:close()
+    local checks=0
+    h.files.checks.provider=function()checks=checks+1 return true end
+    h:resumeTransfer()
+    eq(checks,3)
+    eq(h.transferResult.text,"35 checked · 0 need attention")
+    eq(c:state("paused_job"),nil)
+    c:close()
+end)

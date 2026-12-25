@@ -1,0 +1,17 @@
+Kowise is an independent KOReader plugin distributed under the GNU Affero
+General Public License, version 3. Source for the plugin is included in
+the distribution as Lua files. See LICENSE.
+
+Kowise incorporates portions of ReadwiseReader for KOReader by Endle and
+contributors, distributed under GNU AGPL v3.
+https://github.com/Endle/readwisereader.koplugin/tree/5fe439bfcc9902a4e1ecb67adc053b4661b9acfd
+
+- kowise/media.lua adapts image format and dimension checks from
+  readwisereader.koplugin/readwisereader/covers.lua, with new limits and
+  download behavior.
+- kowise/content.lua adapts PDF checks from the local ReadwiseReader
+  readwisereader/pdf.lua changes alongside that revision. It adds EPUB
+  recognition and a passive HTML renderer.
+
+KOReader and Readwise are independent projects. KOReader and its runtime
+libraries are required on the device and are not bundled in this package.

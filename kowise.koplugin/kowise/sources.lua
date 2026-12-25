@@ -1,0 +1,59 @@
+-- A stable key identifies the set of locations across sync checkpoints.
+-- The whole library uses Reader's unfiltered stream, with Feed skipped locally.
+local Sources={order={"new","later","archive","shortlist"}}
+
+function Sources.selected(key)
+    local selected={}
+    if not key then
+        for _,name in ipairs(Sources.order) do selected[name]=true end
+    elseif type(key)=="string" then
+        for name in key:gmatch("[^,]+") do selected[name]=true end
+    end
+    return selected
+end
+
+function Sources.list(selected)
+    local names={}
+    for _,name in ipairs(Sources.order) do
+        if selected[name] then names[#names+1]=name=="new" and "inbox" or name end
+    end
+    return names
+end
+
+function Sources.fromList(names)
+    local selected,ordered={},{}
+    if type(names)=="table" then
+        for _,name in ipairs(names) do selected[name=="inbox" and "new" or name]=true end
+    end
+    for _,name in ipairs(Sources.order) do
+        if selected[name] then ordered[#ordered+1]=name end
+    end
+    if #ordered==0 then return "new" end
+    if #ordered<#Sources.order then return table.concat(ordered,",") end
+end
+
+function Sources.streams(key)
+    if not key then return {{}} end
+    local streams={}
+    for name in key:gmatch("[^,]+") do streams[#streams+1]={location=name} end
+    return streams
+end
+
+-- Round robin keeps tiny batches fair. Exhausted locations give their
+-- unused slots to the remaining ones. Each page uses just one API filter.
+function Sources.nextPage(scan)
+    local active=0
+    for _,stream in ipairs(scan.streams) do
+        if not stream.done then active=active+1 end
+    end
+    if active==0 then return end
+    local turn=scan.turn or 1
+    while scan.streams[turn].done do turn=turn%#scan.streams+1 end
+    -- Divide by locations still owed a turn this round. Recomputing a
+    -- fraction of the remaining budget for every request starves later ones.
+    local left=scan.round or active
+    local quota=math.min(100,math.ceil((scan.cap-scan.count)/left))
+    return scan.streams[turn],quota,turn%#scan.streams+1,left>1 and left-1 or nil
+end
+
+return Sources
