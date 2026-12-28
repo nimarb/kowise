@@ -4,9 +4,9 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     function Browser:layout()
         local rows={}
         for _,option in ipairs({
-            {"triage","Triage","Inbox, Later, Archive, All"},
-            {"classic","Classic","Later, Archive, All"},
-            {"shortlist","Shortlist","Later, Shortlist, Archive, All"},
+            {"triage","Triage","Inbox, Later, Archive, Feed, All"},
+            {"classic","Classic","Later, Archive, Feed, All"},
+            {"shortlist","Shortlist","Later, Shortlist, Archive, Feed, All"},
         }) do
             rows[#rows+1]=row(option[2],option[3],function()
                 self.catalog.config:set("library","layout",option[1])
@@ -39,9 +39,10 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     function Browser:sources(selected)
         local rows={}
         local names=Sources.list(selected)
-        local all=#names==#Sources.order
-        rows[#rows+1]=checkbox(all,"All locations","Reader order · excludes Feed",function()
-            self.selected=all and {} or Sources.selected()
+        local all=true
+        for _,loc in ipairs(Sources.library) do all=all and selected[loc]==true end
+        rows[#rows+1]=checkbox(all,"All locations","Whole library · Feed is separate",function()
+            for _,loc in ipairs(Sources.library) do selected[loc]=not all end
             self:rebuild()
         end)
         for _,loc in ipairs(Sources.order) do

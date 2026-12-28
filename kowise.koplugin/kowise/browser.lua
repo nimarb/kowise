@@ -42,7 +42,7 @@ function Browser:init()
     if not view then
         local first=self.catalog.config.library.layout=="triage" and "new" or "later"
         local selected=Sources.selected(self.catalog.config.source)
-        view={location=selected[first] and first or "all"}
+        view={location=selected[first] and first or self.catalog.config.source=="feed" and "feed" or "all"}
     end
     self:applyOrder(view)
     self.mode=self.readerTags and "tags" or "library"
@@ -102,7 +102,7 @@ function Browser:setView(view)
 end
 function Browser:applyOrder(view)
     local saved=self.catalog.config.library.sort_orders
-    view.sort=view.sort or ((view.category or view.tag) and "saved" or "moved")
+    view.sort=view.sort or ((view.category or view.tag or view.location=="feed") and "saved" or "moved")
     local pref=saved[self:key(view)]
     if type(pref)=="table" and sorts[pref.sort] then view.sort,view.reverse=pref.sort,pref.reverse==true end
     self.view=view
@@ -136,7 +136,7 @@ end
 
 function Browser:resumeCandidate()
     if not self.catalog.config.reading.continue_reading or self.view.preset or self.view.query or self.view.category or self.view.tag or self.picks
-        or self.view.location=="feed" or self.view.location=="archive" or self.view.scope then return end
+        or self.view.location=="archive" or self.view.scope then return end
     return self.catalog:resume()
 end
 
@@ -175,9 +175,9 @@ function Browser:library()
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
             width=.24,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
         button("×",function()self:onBack()end,nil,false,27)}
-    local tabs=layout=="classic" and {"later","archive","all"}
-        or layout=="shortlist" and {"later","shortlist","archive","all"}
-        or {"new","later","archive","all"}
+    local tabs=layout=="classic" and {"later","archive","feed","all"}
+        or layout=="shortlist" and {"later","shortlist","archive","feed","all"}
+        or {"new","later","archive","feed","all"}
     for _,loc in ipairs(tabs) do
         local b=button(locations[loc],function()
             self:setView({location=loc,category=v.category,tag=v.tag,query=v.query,ready=v.ready,within=v.within,
@@ -431,7 +431,8 @@ function Browser:views()
         end)
     end
     rows[#rows+1]=row("Inbox","All Inbox items",function()self:setView({location="new"})end)
-    rows[#rows+1]=row("Feed",self.catalog.config.library.preview_limit>0 and "Cached only · full sync loads Feed" or "Separate from Library",function()self:setView({location="feed",sort="saved"})end)
+    rows[#rows+1]=row("Feed",self.catalog.config.library.preview_limit>0 and not Sources.selected(self.catalog.config.source).feed
+        and "Not loaded yet · open to load it" or "Separate from Library",function()self:setView({location="feed",sort="saved"})end)
     rows[#rows+1]=row("Shortlist location","For Reader’s alternate layout",function()self:setView({location="shortlist"})end)
     rows[#rows+1]=row("Settings","Sync preferences and display",function()self:push("settings")end)
     return "Views",rows

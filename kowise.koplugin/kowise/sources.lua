@@ -1,11 +1,13 @@
 -- A stable key identifies the set of locations across sync checkpoints.
 -- The whole library uses Reader's unfiltered stream, with Feed skipped locally.
-local Sources={order={"new","later","archive","shortlist"}}
+-- Feed is opt-in and always has its own filtered stream.
+local Sources={library={"new","later","archive","shortlist"},
+    order={"new","later","archive","shortlist","feed"}}
 
 function Sources.selected(key)
     local selected={}
     if not key then
-        for _,name in ipairs(Sources.order) do selected[name]=true end
+        for _,name in ipairs(Sources.library) do selected[name]=true end
     elseif type(key)=="string" then
         for name in key:gmatch("[^,]+") do selected[name]=true end
     end
@@ -29,7 +31,7 @@ function Sources.fromList(names)
         if selected[name] then ordered[#ordered+1]=name end
     end
     if #ordered==0 then return "new" end
-    if #ordered<#Sources.order then return table.concat(ordered,",") end
+    if selected.feed or #ordered<#Sources.library then return table.concat(ordered,",") end
 end
 
 function Sources.streams(key)

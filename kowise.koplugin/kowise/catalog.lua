@@ -343,7 +343,7 @@ function Catalog:ingestWindow(rows,scan,stream,quota,nextPage)
             local raw=rows[i]
             if raw.category=="highlight" or raw.category=="note" or str(raw.parent_id) then
                 self:upsert(raw)
-            elseif raw.location~="feed" and (not stream.location or raw.location==stream.location) then
+            elseif stream.location and raw.location==stream.location or not stream.location and raw.location~="feed" then
                 if not self.db:one("SELECT 1 FROM library_window WHERE slot=? AND id=?",scan.slot,raw.id) then
                     scan.count=scan.count+1
                     self.db:query("INSERT INTO library_window VALUES(?,?,?)",scan.slot,scan.count,raw.id)
