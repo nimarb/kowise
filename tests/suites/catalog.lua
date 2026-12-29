@@ -86,27 +86,6 @@ test("offline archive is reversible after restart, survives refresh and keeps ta
     c:close()
 end)
 
-test("frozen trip spans pages, survives changed tags and archive, includes no later matches",function()
-    local c=catalog()
-    local f=files(c)
-    c:ingest({item("old",{tags={"holiday"}}),item("two",{tags={"holiday"}}),item("other")})
-    local v={location="all",tag="holiday",size=1,sort="saved",reverse=true,page=2}
-    c.config:saveEntry("saved_views","Flight",v)
-    c:freeze(v)
-    c:edit("old","location","archive")
-    c:edit("old","tags",{})
-    c:ingest({item("fresh",{tags={"holiday"}})})
-    local saved=c.config.library.saved_views.Flight
-    eq(saved.reverse,true)
-    eq(saved.page,nil)
-    eq(c:page(saved).count,2)
-    eq(c:page({preset="trip"}).count,2)
-    eq(f:counts("trip").total,2)
-    eq(#f:jobs("trip",10,"old"),1)
-    eq(#f:jobs("trip",10,"fresh"),0)
-    c:close()
-end)
-
 test("Feed moves can be undone locally, confirmed conflicts cannot be undone by accident",function()
     local c=catalog()
     c:ingest({item("incoming",{location="feed"})})

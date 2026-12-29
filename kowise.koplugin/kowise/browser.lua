@@ -9,19 +9,13 @@ local Browser=Panel:extend{}
 local Options=require("kowise/options")
 local Settings=require("kowise/settings")
 local sorts=Options.sorts
-local presets={shortlist="Shortlist",continue="In progress",pending="Changes",
+local presets={downloads="Downloaded",shortlist="Shortlist",continue="In progress",pending="Changes",
     quick="Quick reads",long="Long reads",recent="Recent",pinned="Pinned",notebook="Notebook"}
 local locations={new="Inbox",later="Later",archive="Archive",all="All",feed="Feed",shortlist="Shortlist"}
 
 local function sourceText(key)
     if not key then return "All locations" end
     return (key:gsub("[^,]+",locations):gsub(","," + "))
-end
-
-local function limitText(c)
-    local cap=c.config.library.preview_limit
-    if cap==0 then return "Unlimited (full inventory)" end
-    return cap.." per list ("..sourceText(c.config.source)..")"
 end
 
 local function button(text,tap,width,bold,font)
@@ -167,7 +161,7 @@ function Browser:tapArticle(d)
 end
 
 function Browser:resumeCandidate()
-    if not self.catalog.config.reading.continue_reading or self.view.preset or self.view.query or self.view.category or self.view.tag or self.picks
+    if not self.catalog.config.reading.continue_reading or self.view.ready or self.view.preset or self.view.query or self.view.category or self.view.tag or self.picks
         or self.view.location=="archive" or self.view.scope then return end
     return self.catalog:resume()
 end
@@ -200,8 +194,8 @@ function Browser:library()
     local m={page=page.page,pages=page.pages,rows={},tabs={}}
     local libraryStatus=self.catalog:status()
     local layout=self.catalog.config.library.layout
-    m.header={button("Views",function()self:push("views")end,.30),
-        button("KOWise",function()self:push("views")end,.40,true,24),
+    m.header={button("Menu",function()self:push("settings")end,.30),
+        button("KOWise",function()self:push("settings")end,.40,true,24),
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
             width=.19,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
         button("×",function()self:onBack()end,nil,false,27)}
@@ -232,7 +226,8 @@ function Browser:library()
         m.resume={button(label..": "..resume.title,
             function()self:open(resume.id)end,nil,true)}
     end
-    local label=v.query or (v.tag and "#"..v.tag) or v.category or (v.ready and "Downloaded") or "Filter"
+    local label=v.query or (v.tag and "#"..v.tag) or v.category
+        or presets[v.preset] or (v.ready and "Downloaded") or "Filter"
     local ascending=Selection.ascending(v)
     m.tools={button(label,function()self:push("filter")end,.37),
         button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end,.38),
@@ -366,12 +361,26 @@ function Browser:detail(id)
     return d.title,entries
 end
 
+local settingsPages={settings=true,librarySettings=true,downloadSettings=true,
+    readingSettings=true,syncSettings=true,advanced=true}
+
+function Browser:inSettings()
+    if settingsPages[self.mode] then return true end
+    -- Shared screens such as Storage can also open outside Settings.
+    for _,entry in ipairs(self.stack) do
+        if settingsPages[entry[1]] then return true end
+    end
+    return false
+end
+
 function Browser:buildModel()
     local m
     if self.mode=="library" then
         m=self:library()
     else
         local title,rows,viewPage,viewPages,tools=(self[self.mode] or Actions[self.mode])(self,self.selected)
+        local inSettings=self:inSettings()
+        if inSettings and self.mode~="settings" then title="Settings → "..title end
         local pages=viewPages or math.max(1,math.ceil(#rows/self.capacity))
         local page=viewPage or math.min(self.sheet_page,pages)
         self.sheet_page=page
@@ -380,6 +389,8 @@ function Browser:buildModel()
             button(title,nil,.62,true,20)}}
         if self.readerTags and #self.stack==0 then
             m.header={button(title,nil,.75,true,20),button("Done",function()self:onBack()end,nil,true)}
+        elseif inSettings then
+            m.header[3]=button("×",function()self:home()end,nil,false,27)
         elseif self.mode~="detail" and self.mode~="tags" then
             m.header[3]=button("List",function()self:home()end)
         end
@@ -459,35 +470,6 @@ function Browser:info(d)
         d.notes and "\n"..d.notes or "",d.reason or ""},"\n"))
 end
 
-function Browser:views()
-    local rows={
-        row("Library",limitText(self.catalog),function()self:setView({location="all"})end),
-        row("Downloaded","On this device",function()self:setView({location="all",preset="downloads"})end),
-        row("My views","Reopen saved filters and sorts",function()self:push("savedViews")end),
-        row("Trip list","Fixed selection for offline reading",function()self:setView({location="all",preset="trip"})end),
-    }
-    local options={
-        {"shortlist","Tagged shortlist in Inbox or Later","saved"},
-        {"continue","Partly read articles","opened"},
-        {"quick","Under 10 minutes","length"},
-        {"recent","Saved this week","saved"},
-        {"pinned","Pinned for offline reading","saved"},
-        {"long","Over 30 minutes","saved"},
-        {"notebook","Articles with highlights","opened"},
-        {"pending","Moves, tags and notes","moved"},
-    }
-    for _,entry in ipairs(options) do
-        rows[#rows+1]=row(presets[entry[1]],entry[2],function()
-            self:setView({location="all",preset=entry[1],sort=entry[3]})
-        end)
-    end
-    rows[#rows+1]=row("Inbox","All Inbox items",function()self:setView({location="new"})end)
-    rows[#rows+1]=row("Feed",self.catalog.config.library.preview_limit>0 and not Sources.selected(self.catalog.config.source).feed
-        and "Open to load Feed for the first time" or "Separate from Library",function()self:setView({location="feed",sort="saved"})end)
-    rows[#rows+1]=row("Shortlist location","For Reader’s alternate layout",function()self:setView({location="shortlist"})end)
-    rows[#rows+1]=row("Settings","Sync preferences and display",function()self:push("settings")end)
-    return "Views",rows
-end
 function Browser:sort()
     local v=self.view
     local function change(name,reverse)
@@ -506,27 +488,53 @@ end
 
 function Browser:filter()
     local v=self.view
+    local downloaded=v.ready or v.preset=="downloads"
+    local function apply(key,offline)
+        -- Downloaded alone spans all batches. Combined, it narrows the selected list.
+        if offline and not key and not v.scope then
+            key,offline="downloads",nil
+        end
+        v.preset,v.ready,v.page=key,offline,1
+        self:setView(v)
+    end
     local rows={
-        row("Clear filters","Reset this section",function()self:setView({location=v.location,preset=v.preset,scope=v.scope})end),
-        row("Downloaded",v.ready and "On" or "Off",function()v.ready=not v.ready v.page=1 self:home()end),
+        row("Clear filters","Reset this section",function()self:setView({location=v.location})end),
+        row("Downloaded",downloaded and "On" or "Off",function()
+            if v.preset=="downloads" then return apply(nil,false) end
+            apply(v.preset,not downloaded)
+        end),
         row("Tags",v.tag or "Any tag",function()self:push("tags")end),
         row("Type",v.category or "Any type",function()self:push("types")end),
         row("Search in",v.query or "Metadata, article text or notes",function()self:push("searchIn")end),
     }
-    if v.preset=="downloads" then table.remove(rows,2) end
-    if v.preset~="trip" then
-        rows[#rows+1]=row("Save this view","Remember filters and sort locally",function()self:saveView()end)
-        rows[#rows+1]=row("Prepare this view","Freeze all matching pages for a trip",function()
-            local count=self.catalog:page(v).count
-            if count==0 then self.host:notice("Nothing to prepare") return end
-            self.host:confirm("Replace the trip list with these "..count.." items and select it for downloads? Existing files stay on the Kindle. Choose Prepare for offline reading to fetch missing items.",function()
-                self.catalog:freeze(v)
-                self.catalog.config:set("downloads","selection","trip")
-                self:setView({location="all",preset="trip"})
-                self:push("sync")
-            end)
+    local function preset(key,description,sort)
+        local active=v.preset==key
+        rows[#rows+1]=row(presets[key],active and "On" or description,function()
+            if active then
+                v.sort,v.reverse=nil,nil
+                return apply(nil,downloaded)
+            end
+            v.sort,v.reverse=sort,false
+            apply(key,downloaded)
         end)
     end
+    preset("shortlist","Tagged shortlist in Inbox or Later","saved")
+    preset("continue","Partly read articles","opened")
+    preset("quick","Under 10 minutes","length")
+    preset("recent","Saved this week","saved")
+    preset("long","Over 30 minutes","saved")
+    preset("pinned","Pinned for offline reading","saved")
+    preset("notebook","Articles with highlights","opened")
+    preset("pending","Moves, tags and notes","moved")
+    local layout=self.catalog.config.library.layout
+    if layout~="triage" then
+        rows[#rows+1]=row("Inbox","All Inbox items",function()self:setView({location="new"})end)
+    end
+    if layout~="shortlist" then
+        rows[#rows+1]=row("Shortlist location","Reader’s separate Shortlist tab",function()self:setView({location="shortlist"})end)
+    end
+    rows[#rows+1]=row("My views","Reopen saved filters and sorts",function()self:push("savedViews")end)
+    rows[#rows+1]=row("Save this view","Remember filters and sort locally",function()self:saveView()end)
     rows[#rows+1]=row("List actions","Load next, download in order, or select articles",function()self:push("actions")end)
     return "Filter",rows
 end
@@ -691,9 +699,7 @@ function Browser:savedViews()
                 end)
             end)
     end
-    if self.view.preset~="trip" then
-        rows[#rows+1]=row("Save this view","Remember current filters and sort",function()self:saveView()end)
-    end
+    rows[#rows+1]=row("Save this view","Remember current filters and sort",function()self:saveView()end)
     return "My views",rows
 end
 

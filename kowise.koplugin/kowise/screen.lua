@@ -80,7 +80,7 @@ function Panel:rebuild()
     if field then self.start=self.start+field:getSize().h+scale(12) end
     self.transferH=(self.host.transfer or self.host.transferResult) and scale(41) or 0
     local usable=self.contentH-self.start-self.foot-self.transferH
-    local height=library and (self.compact and 78 or 114) or 69
+    local height=library and (self.compact and 78 or 98) or 69
     self.capacity=math.max(1,floor(usable/scale(height*font)))
     self.rowh=floor(usable/self.capacity)
     self.model=self:buildModel()
@@ -141,23 +141,28 @@ end
 function Panel:onTap(_,g) return self:touch(g.pos,false) end
 function Panel:onHold(_,g) return self:touch(g.pos,true) end
 
-local function label(bb,x,y,w,h,text,point,bold,align,multi)
-    local opt={text=tostring(text or ""):gsub("[\r\n\t]+"," "),face=Font:getFace("cfont",point),
+local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,header)
+    local value=tostring(text or ""):gsub("[\r\n\t]+"," ")
+    local widget=Text:new{text=value,face=Font:getFace("cfont",point),
         padding=0,bold=bold or false,max_width=w}
-    local widget
-    if multi then
-        opt.width,opt.height=w,h
-        opt.height_adjust=true
-        opt.height_overflow_show_ellipsis=true
-        opt.line_height=0.25
-        widget=Box:new(opt)
-    else
-        widget=Text:new(opt)
+    if wrapPoint and widget:isTruncated() then
+        widget:free()
+        widget=Box:new{text=value,face=Font:getFace("cfont",wrapPoint),bold=bold,
+            padding=0,width=w,height=h,height_adjust=true,
+            height_overflow_show_ellipsis=true,line_height=0.25}
     end
     local dim=widget:getSize()
     local dx=align=="center" and (w-dim.w)/2 or 0
-    widget:paintTo(bb,floor(x+dx),floor(y+(h-dim.h)/2))
+    local top=floor(y+(h-dim.h)/2)
+    if header then
+        -- Use Menu or Back as the baseline for the other header labels.
+        local ascent=widget:getBaseline()
+        header.baseline=header.baseline or top+ascent
+        top=header.baseline-ascent
+    end
+    widget:paintTo(bb,floor(x+dx),top)
     widget:free()
+    return top+dim.h
 end
 
 local function track(bb,x,y,w,state)
@@ -223,6 +228,8 @@ function Panel:paintTo(bb,x,y)
     local w,h=self.dimen.w,self.contentH
     local m=self.model
     local pad=scale(16)
+    -- The library close button occupies the last 11% of the header.
+    local side=floor(w*0.11+0.5)
     local thin=math.max(1,scale(0.65))
     local heavy=scale(2)
     self.zones={}
@@ -234,9 +241,18 @@ function Panel:paintTo(bb,x,y)
     end
     local function bar(buttons,top,height,points)
         local at=x
+        local header=buttons==m.header and {}
         for i,b in ipairs(buttons) do
             local width=b.width and floor(w*b.width) or i==#buttons and x+w-at or floor(w/#buttons)
-            label(bb,at+thin,top,width-2*thin,height,b.text,b.font or points,b.active or b.bold,"center")
+            -- Align the icons without shrinking their tap targets.
+            local left,span=at,width
+            if i==#buttons and (buttons==m.footer or (header and b.text=="×")) then
+                left,span=x+w-side,side
+            elseif buttons==m.footer and i==1 then
+                span=side
+            end
+            label(bb,left+thin,top,span-2*thin,height,b.text,b.font or points,b.active or b.bold,
+                "center",nil,b.text~="×" and header)
             if b.active then bb:paintRect(at+pad,top+height-scale(4),width-2*pad,scale(4),BB.COLOR_BLACK) end
             hit(at,top,width,height,b.tap,b.hold)
             at=at+width
@@ -272,7 +288,6 @@ function Panel:paintTo(bb,x,y)
     for i,r in ipairs(m.rows) do
         local top=y+self.start+(i-1)*self.rowh
         local rh=self.rowh
-        local side=scale(55)
         local left=x+pad
         if r.cover and not self.compact then
             local cw=math.min(floor(w*0.13),floor(rh*0.6))
@@ -281,20 +296,25 @@ function Panel:paintTo(bb,x,y)
         end
         local width=w-(left-x)-side
         local f=self.factor
-        local meta=scale(24*f)
         local room=r.article and not self.compact
+        local meta=scale((room and 21 or 24)*f)
+        local inset=scale(room and 4 or 5)
         local rest=r.sub and (room and 2 or 1)*meta or 0
-        local available=rh-rest-scale(10)
-        label(bb,left,top+scale(5),width,available,r.title,floor((room and 21 or 18)*f),true,nil,room)
-        if r.sub then label(bb,left,top+rh-rest-scale(5),width,meta,r.sub,floor(15*f)) end
+        local available=rh-rest-2*inset
+        local titleBottom=label(bb,left,top+inset,width,available,r.title,
+            floor((room and 21 or 18)*f),true,nil,room and floor(18*f))
+        -- Center the article as a block, using only the lines the title needed.
+        local subTop=r.article and titleBottom or top+rh-rest-inset
+        if r.sub then label(bb,left,subTop,width,meta,r.sub,floor(15*f)) end
+        local lastLine=room and subTop+meta or subTop
         if room then
-            label(bb,left,top+rh-meta-scale(5),width,meta,r.tags,floor(14*f),true)
+            label(bb,left,lastLine,width,meta,r.tags,floor(14*f),true)
         end
         if not r.checkbox then
             label(bb,x+w-side,top,side,rh-(r.percent and meta or 0),r.article and "•••" or "›",18,true,"center")
         end
         if r.percent then
-            label(bb,x+w-side,top+rh-meta-scale(5),side,meta,r.percent,13,false,"center")
+            label(bb,x+w-side,lastLine,side,meta,r.percent,13,false,"center")
         end
         if r.more then
             hit(x+w-side,top,side,rh,r.more,r.more)

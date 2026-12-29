@@ -89,7 +89,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local function section(title,sub,mode)
             rows[#rows+1]=row(title,sub,function()self:push(mode)end)
         end
-        rows[1]=row("Reader access token",self.host:hasToken() and "Configured. Tap to change profile"
+        rows[1]=row("Reader access token",self.host:hasToken() and "Configured. Tap to change token on save"
             or "Enter here or use settings/kowise.json",function()
             self:input("Readwise token (saved locally)","",function(s)
                 if s:match("%S") then self.host:setToken(s:match("^%s*(.-)%s*$"),self) end
@@ -179,7 +179,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     function Browser:syncSettings()
         local rows={}
         for _,key in ipairs({"offline","upload_edits","upload_highlights","reading_position"}) do addFlag(self,rows,key) end
-        return "Sync settings",rows
+        return "Sync",rows
     end
     function Browser:advanced()
         local c=self.catalog

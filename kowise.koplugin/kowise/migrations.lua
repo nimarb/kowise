@@ -1,6 +1,6 @@
 -- Forward only. Append the next numbered migration and bump current.
 -- Fix released migrations with a new migration. Never edit or renumber them.
-local migrations = { current = 2 }
+local migrations = { current = 3 }
 
 -- 1. Initial catalog
 migrations[1] = [[
@@ -59,6 +59,13 @@ CREATE TABLE batches (
     slot INTEGER PRIMARY KEY, section TEXT NOT NULL, number INTEGER NOT NULL,
     snapshot TEXT NOT NULL, UNIQUE(section,number)
 );
+]]
+
+-- 3. Retire the trip list without touching downloaded copies or edits.
+migrations[3] = [[
+DROP TABLE trip;
+DELETE FROM device_state WHERE key IN ('view','paused_job')
+    AND (instr(value,'"preset":"trip"') OR instr(value,'"scope":"trip"'));
 ]]
 
 assert(#migrations == migrations.current, "Update the current schema version in migrations.lua")

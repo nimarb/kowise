@@ -40,7 +40,7 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `library.saved_views` | `{}` | Named views with saved filters, searches and sorting. |
 | `library.sort_orders` | `{}` | Sort field and direction per view, e.g. `{"inbox":{"sort":"saved","reverse":false}}`. |
 | `downloads.per_sync` | `null` | New files per sync. `null` uses 5 if the shorter screen edge is ≤1080 px, otherwise 10. `0` downloads all selected files within the preview limit. |
-| `downloads.selection` | `"active"` | Download from `active` (Inbox, Later, Shortlist and eligible Feed previews in Read mode), `library` (also Archive), `shortlist`, `trip` or `manual` (queued and pinned items). |
+| `downloads.selection` | `"active"` | Download from `active` (Inbox, Later, Shortlist and eligible Feed previews in Read mode), `library` (also Archive), `shortlist` or `manual` (queued and pinned items). |
 | `downloads.storage_mb` | `0` | Total space for downloaded files and covers in MiB. `0` means unlimited. |
 | `downloads.article_mb` | `7.5` | Maximum HTML size per article, including embedded images (1–16 MiB). |
 | `downloads.images_mb` | `6` | Image budget per article, including the cover (0–8 MiB). `0` skips images. |
@@ -61,11 +61,17 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `sync.upload_highlights` | `false` | Send highlights and their notes to Readwise on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
 
+### Filtering the library
+
+Tap **Menu** to open Settings. Tap **Filter** to narrow the current tab by reading time, progress, Shortlist, recent saves, pins, highlights or pending changes. You can combine one of these with **Downloaded**, a tag, a document type and a search.
+
+Tap the active filter to change it or choose **Clear filters** to reset the tab. Use **Save this view** to remember the filters and sort order, then reopen them from **Filter → My views**.
+
 ### Reading your Feed
 
 Sync once, open the **Feed** tab and tap to load it. You can also add `"feed"` to `library.locations`. Use `["feed"]` to load only your Feed.
 
-Choose **Settings → Library → Feed mode**.
+Choose **Menu → Library → Feed mode**.
 
 - **Triage** (default) loads previews. Tap any article, including a downloaded one, to see actions. Choose **Download now** to save a copy or **Read article** to open a saved copy.
 - **Read** opens a saved copy immediately or downloads the article and opens it when ready. If a download can't start, you get the actions menu. Active library and Active + Archive sync also download selected Feed previews within your limits. Full inventory skips automatic Feed downloads.
