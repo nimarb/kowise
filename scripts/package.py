@@ -14,7 +14,7 @@ out.mkdir(exist_ok=True)
 target = out / (plugin.name + ".zip")
 
 modules = """
-    actions browser catalog content db export file_state files media notebook operations
+    actions browser catalog content db export file_state files media migrations notebook operations
     options outbox position preferences resize runner screen selection settings sources sync syncmenu time transfer transport
 """.split()
 files = {

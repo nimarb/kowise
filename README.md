@@ -32,7 +32,7 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | [kowise.json](kowise.json.example) option | Default | Description |
 |---|---|---|
 | `token` | Unset | Your [Readwise access token](https://readwise.io/access_token). Changing it in KOWise disables all three upload options. |
-| `library.preview_limit` | `null` | Previews per batch across all selected locations. `null` uses 50 if the shorter screen edge is ≤1080 px, otherwise 100. `0` loads the full inventory. |
+| `library.preview_limit` | `100` | Previews per batch for Library and separately for Feed when selected. `0` loads the full inventory. |
 | `library.locations` | `["inbox"]` | Locations to preview. Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
 | `library.layout` | `"triage"` | All layouts show Later, Archive, Feed and All. `triage` adds Inbox, `shortlist` adds Shortlist and `classic` shows just the four. |
 | `library.feed_mode` | `"triage"` | Tap a Feed article for actions (`triage`) or to download and open it (`read`). |
@@ -60,7 +60,6 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `sync.upload_edits` | `false` | Send moves, seen status, tags and article notes to Reader on sync. |
 | `sync.upload_highlights` | `false` | Send highlights and their notes to Readwise on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
-
 
 ### Reading your Feed
 

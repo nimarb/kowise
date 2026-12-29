@@ -46,7 +46,7 @@ end
 
 function Actions.actions(w)
     local c=w.catalog
-    local batch=(w.host.transfer or c:state("paused_job")) and {} or c:batchState()
+    local batch=w:batchState()
     local cap=c.config.library.preview_limit
     local n=c.config.downloads.per_sync
     n=math.min(100,Options.downloadLimit(c.config,n==0 and 10 or n))
@@ -61,18 +61,12 @@ function Actions.actions(w)
             w:home()
         end),
     }
-    local function step(direction)
-        if c:stepBatch(direction) then
-            w.view.page,w.view.anchor=1,nil
-            w:home()
-        elseif direction==1 then w.host:start(w,"load_next") end
-    end
     if batch.more then
         rows[#rows+1]=row("Load next "..cap,batch.cached and "Already on device" or "Metadata only · keep previous batch",
-            function()step(1)end)
+            function()w:stepBatch(1)end)
     end
     if batch.previous then
-        rows[#rows+1]=row("Previous batch","Return without connecting",function()step(-1)end)
+        rows[#rows+1]=row("Previous batch","Return without connecting",function()w:stepBatch(-1)end)
     end
     rows[#rows+1]=row("Storage","Review downloads on this Kindle",function()w:push("storage")end)
     rows[#rows+1]=row("Settings","Limits, offline and display",function()w:push("settings")end)

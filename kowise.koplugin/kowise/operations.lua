@@ -3,6 +3,7 @@
 local Sync=require("kowise/sync")
 local Runner=require("kowise/runner")
 local Position=require("kowise/position")
+local Sources=require("kowise/sources")
 local Operations={}
 Operations.names={sync="Sync",refresh="Recheck library",load_next="Load next batch",source="Load previews",
     download="Download",prepare="Prepare for offline reading",verify="Verify downloads",
@@ -11,15 +12,17 @@ local localOnly={verify=true,index=true,export=true}
 local preview={load_next=true,source=true}
 local normal={sync=true,refresh=true}
 
-function Operations.new(c,kind,ids)
+function Operations.new(c,kind,ids,view)
     assert(Operations.names[kind])
     if kind=="download" then assert(type(ids)=="table" and #ids>0 and #ids<=100) end
     local plan={kind=kind,ids=ids,scope=c.config.downloads.selection,limit=c.config.downloads.per_sync,
         cap=c.config.library.preview_limit,source=c.config.source,phase="preview"}
-    if normal[kind] then
+    if preview[kind] then
+        plan.section=Sources.section(view and view.location)
+    elseif normal[kind] then
         local sync=c.config.sync
         plan.send,plan.export,plan.progress=sync.upload_edits,sync.upload_highlights,sync.reading_position
-    elseif not preview[kind] then plan.phase="files" end
+    else plan.phase="files" end
     return plan
 end
 
@@ -39,11 +42,7 @@ function Operations.discard(c)
     c.db:transaction(function()
         if plan.phase=="preview" then
             -- Do not let a later manual sync pick up a discarded next batch.
-            local scan=c:state("scan")
-            if scan then
-                if scan.slot then c.db:query("DELETE FROM library_window WHERE slot=?",scan.slot) end
-                c:saveState("scan",nil)
-            end
+            c:discardScan(plan.section or "library")
         end
         c:saveState("paused_job",nil)
     end)

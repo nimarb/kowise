@@ -222,7 +222,7 @@ end)
 test("batch navigation loads only the next capped set and keeps local history across restart",function()
     local path=os.getenv("KOWISE_TMPDIR").."/batches.db"
     local c=catalog(path,758)
-    eq(c.config.library.preview_limit,50)
+    eq(c.config.library.preview_limit,100)
     eq(c.config.downloads.per_sync,5)
     eq(c.config.source,"new")
     c.config:set("library","preview_limit",2)

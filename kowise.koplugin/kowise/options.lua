@@ -26,7 +26,7 @@ Options.flags={
 }
 Options.swipes={page="Turn page",archive="Archive",later="Move to Later",download="Download"}
 Options.limits={
-    preview_limit={group="library",title="Library preview limit",prompt="Article previews per batch · shared limit",default=100,small=50},
+    preview_limit={group="library",title="Preview limit",prompt="Previews per batch for Library and Feed",default=100},
     per_sync={group="downloads",title="Downloads per sync",prompt="New files per sync · 0 = all selected",default=10,small=5},
     storage_mb={group="downloads",title="Download storage budget",min=0,max=1048576,default=0,hint="Copies and covers · 0 = unlimited"},
     article_mb={group="downloads",title="Max article file size",min=1,max=16,default=7.5,hint="HTML with embedded images"},

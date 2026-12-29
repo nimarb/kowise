@@ -22,16 +22,35 @@ function Sources.list(selected)
     return names
 end
 
-function Sources.fromList(names)
-    local selected,ordered={},{}
-    if type(names)=="table" then
-        for _,name in ipairs(names) do selected[name=="inbox" and "new" or name]=true end
-    end
+local function sourceKey(selected)
+    local ordered={}
     for _,name in ipairs(Sources.order) do
         if selected[name] then ordered[#ordered+1]=name end
     end
     if #ordered==0 then return "new" end
     if selected.feed or #ordered<#Sources.library then return table.concat(ordered,",") end
+end
+
+function Sources.fromList(names)
+    local selected={}
+    if type(names)=="table" then
+        for _,name in ipairs(names) do selected[name=="inbox" and "new" or name]=true end
+    end
+    return sourceKey(selected)
+end
+
+function Sources.section(location)
+    return location=="feed" and "feed" or "library"
+end
+
+-- Each section gets the full preview limit. Library locations share it.
+-- nil selects the unfiltered library stream, false disables a section.
+function Sources.forSection(key,section)
+    local selected=Sources.selected(key)
+    if section=="feed" then return selected.feed and "feed" or false end
+    if key=="feed" then return false end
+    selected.feed=nil
+    return sourceKey(selected)
 end
 
 function Sources.streams(key)

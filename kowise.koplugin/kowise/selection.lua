@@ -15,10 +15,15 @@ end
 function Selection.windowIds(self)
     local cap=self.config.library.preview_limit
     if cap==0 then return end
-    local window=self:state("last_sync")
-    if not window or not window.slot then window=self:state("scan") end
-    if window and type(window.slot)=="number" and window.slot>=1 then
-        return ("SELECT id FROM library_window WHERE slot=%d AND position<=%d"):format(window.slot,cap)
+    local slots={}
+    for _,section in ipairs({"library","feed"}) do
+        local window=self:window(section) or self:scan(section)
+        if window and window.slot then slots[#slots+1]=("%d"):format(window.slot) end
+    end
+    if #slots>0 then
+        -- A move out of Feed stays visible even after paging past its preview.
+        return ([[SELECT id FROM library_window WHERE slot IN (%s) AND position<=%d
+            UNION SELECT id FROM changes WHERE field='location' AND base='"feed"']]):format(table.concat(slots,","),cap)
     end
     -- Before the first limited sync, use metadata already available offline.
     return ("SELECT id FROM documents WHERE coalesce(location,'')!='feed' ORDER BY moved DESC,id LIMIT %d"):format(cap)

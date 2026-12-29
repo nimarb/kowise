@@ -3,6 +3,7 @@
 -- KOReader's event loop, with at most one network subprocess outstanding.
 local UI=require("ui/uimanager")
 local Operations=require("kowise/operations")
+local Sources=require("kowise/sources")
 local Transfer={}
 Transfer.__index=Transfer
 local current
@@ -88,7 +89,7 @@ local function finish(job,ok,result)
     elseif not ok then message="Sync stopped · check storage and retry"
     elseif result.error or result.partial then message=result.error or result.partial
     elseif result.message then message=result.message
-    elseif job.batch then message="Library loaded"
+    elseif job.batch then message="Previews loaded"
     else
         message=("Sync complete · %d saved · %d failed · %d confirmed"):format(result.ready,result.failed,result.sent)
     end
@@ -117,7 +118,8 @@ local function finish(job,ok,result)
     host.transferResult=summary
     local browser=host.browser
     if complete then
-        if job.batch and browser and browser==job.origin and browser.mode==job.batchMode then
+        if job.batch and browser and browser==job.origin and browser.view==job.batchView and browser.mode==job.batchMode
+            and job.plan.section==Sources.section(browser.view.location) then
             browser.view.page,browser.view.anchor=1,nil
             browser:home()
         elseif job.initialPosition and host==job.reader and host.managed
@@ -145,6 +147,7 @@ function Transfer.run(host,work,batch,syncPosition,plan)
         batch=batch,plan=plan,text=plan and Operations.names[plan.kind] or "Starting sync"},Transfer)
     if batch then
         job.origin=host.browser
+        job.batchView=host.browser and host.browser.view
         job.batchMode=host.browser and host.browser.mode
     elseif syncPosition and host.managed then
         job.reader=host
@@ -215,7 +218,7 @@ function Transfer.startOperation(host,browser,kind,ids,onDownloaded)
         return
     end
     if resuming and not paused then return end
-    local plan=paused or Operations.new(c,kind,ids)
+    local plan=paused or Operations.new(c,kind,ids,browser and browser.view)
     if not Operations.compatible(c,plan) then
         host:notice("Limits or selection changed. Discard the paused task in Sync details to start again.")
         return
