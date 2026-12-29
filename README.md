@@ -35,11 +35,12 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `library.preview_limit` | `null` | Previews per batch across all selected locations. `null` uses 50 if the shorter screen edge is ≤1080 px, otherwise 100. `0` loads the full inventory. |
 | `library.locations` | `["inbox"]` | Locations to preview. Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
 | `library.layout` | `"triage"` | All layouts show Later, Archive, Feed and All. `triage` adds Inbox, `shortlist` adds Shortlist and `classic` shows just the four. |
+| `library.feed_mode` | `"triage"` | Tap a Feed article for actions (`triage`) or to download and open it (`read`). |
 | `library.index_article_text` | `false` | Store article text locally for offline search. |
 | `library.saved_views` | `{}` | Named views with saved filters, searches and sorting. |
 | `library.sort_orders` | `{}` | Sort field and direction per view, e.g. `{"inbox":{"sort":"saved","reverse":false}}`. |
 | `downloads.per_sync` | `null` | New files per sync. `null` uses 5 if the shorter screen edge is ≤1080 px, otherwise 10. `0` downloads all selected files within the preview limit. |
-| `downloads.selection` | `"active"` | Download from `active` (Inbox, Later, Shortlist and Feed if loaded), `library` (also Archive), `shortlist`, `trip` or `manual` (queued items only). |
+| `downloads.selection` | `"active"` | Download from `active` (Inbox, Later, Shortlist and eligible Feed previews in Read mode), `library` (also Archive), `shortlist`, `trip` or `manual` (queued and pinned items). |
 | `downloads.storage_mb` | `0` | Total space for downloaded files and covers in MiB. `0` means unlimited. |
 | `downloads.article_mb` | `7.5` | Maximum HTML size per article, including embedded images (1–16 MiB). |
 | `downloads.images_mb` | `6` | Image budget per article, including the cover (0–8 MiB). `0` skips images. |
@@ -63,8 +64,14 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 
 ### Reading your Feed
 
-Tap **•••** on a Feed item to move it to **Inbox**, **Later** or **Archive**.
 Sync once, open the **Feed** tab and tap to load it. You can also add `"feed"` to `library.locations`. Use `["feed"]` to load only your Feed.
+
+Choose **Settings → Library → Feed mode**.
+
+- **Triage** (default) loads previews. Tap any article, including a downloaded one, to see actions. Choose **Download now** to save a copy or **Read article** to open a saved copy.
+- **Read** opens a saved copy immediately or downloads the article and opens it when ready. If a download can't start, you get the actions menu. Active library and Active + Archive sync also download selected Feed previews within your limits. Full inventory skips automatic Feed downloads.
+
+In either mode, tap **•••** to move an article to **Inbox**, **Later** or **Archive**, mark it seen or unseen, or edit tags.
 
 ## Thank you
 

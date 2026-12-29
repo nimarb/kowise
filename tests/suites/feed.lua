@@ -19,9 +19,10 @@ test("Feed is opt-in and keeps the meaning of saved locations",function()
     eq(catalog().config.source,"new")
 end)
 
-test("Feed previews and downloads stay within their limits and load further batches on request",function()
+test("Read mode keeps Feed downloads within the preview and sync limits",function()
     local c=catalog()
     local f=files(c)
+    c.config:set("library","feed_mode","read")
     c.config:set("library","locations",{"feed"})
     c.config:set("library","preview_limit",4)
     c.config:set("downloads","per_sync",2)
@@ -69,13 +70,14 @@ test("Inbox and Feed share one preview limit but stay in separate views",functio
     eq(c:page({location="new"}).count,2)
     eq(c:page({location="feed"}).count,2)
     eq(c:page({location="all"}).count,2)
-    eq(files(c):counts("active").total,4)
+    eq(files(c):counts("active").total,2)
     eq(files(c):counts("shortlist").total,0)
     c:close()
 end)
 
 test("a full inventory or an unselected Feed never queues Feed downloads",function()
     local c=catalog()
+    c.config:set("library","feed_mode","read")
     local f=files(c)
     c:ingest({feed("web"),item("saved")})
     c.config:set("library","locations",{"inbox","feed"})
@@ -91,6 +93,7 @@ end)
 
 test("the Feed tab always sits before All, fits small screens and offers to load Feed",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox","later","archive","shortlist"})
     sync(c,function()return listed({item("inbox")})end)
     display.w,display.h=600,800
     local started
@@ -110,7 +113,7 @@ test("the Feed tab always sits before All, fits small screens and offers to load
     w.model.emptyTap()
     display.paint(w)
     eq(started,"source")
-    eq(c.config.source,"new,feed")
+    eq(c.config.source,"new,later,archive,shortlist,feed")
     eq(#w.model.tabs,5)
     eq(w.model.tabs[4].active,true)
     display.tap(w,"Inbox")
@@ -145,7 +148,7 @@ test("auto-archive moves finished Feed articles out of Feed and can be undone",f
     c:close()
 end)
 
-test("Feed overflow menu moves the selected article and Undo restores its saved copy",function()
+test("Triage opens actions even for a saved copy and Undo restores moved articles",function()
     local c=catalog()
     local f=files(c)
     c.config:set("library","locations",{"feed"})
@@ -156,7 +159,7 @@ test("Feed overflow menu moves the selected article and Undo restores its saved 
     display.w,display.h=600,800
     local w=widget(c,f)
     for _,action in ipairs({{"Move to Inbox","new"},{"Move to Later","later"},{"Archive article","archive"}}) do
-        display.tap(w,"•••")
+        display.tap(w,article.title)
         eq(w.model.rows[1].title,"Move to Inbox")
         display.find("Mark as seen")
         display.find("Read article")
@@ -170,6 +173,38 @@ test("Feed overflow menu moves the selected article and Undo restores its saved 
         eq(c:status().edits,0)
     end
     display.w,display.h=1264,1680
+    c:close()
+end)
+
+test("Feed taps offer downloads by default and Read downloads and opens once",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/feed-read.db")
+    c.config:set("library","locations",{"feed"})
+    sync(c,function()return listed({feed("story")})end)
+    local h=helpers.machine(c)
+    local w=h.browser
+    display.tap(w,"A day story")
+    display.find("Download now")
+    display.tap(w,"‹ Back")
+    w:push("librarySettings")
+    display.paint(w)
+    display.tap(w,"Feed mode")
+    display.tap(w,"Read")
+    display.tap(w,"List")
+    local requests,opens=0,0
+    helpers.transport.fetch=function(q)
+        eq(q.op,"body")
+        requests=requests+1
+        return listed({feed(q.id,{html_content="<p>Read now</p>"})})
+    end
+    function h:open(path)
+        eq(path,self.files:readable("story"))
+        opens=opens+1
+    end
+    display.tap(w,"A day story")
+    eq(opens,1)
+    display.tap(w,"A day story")
+    eq(opens,2)
+    eq(requests,1)
     c:close()
 end)
 

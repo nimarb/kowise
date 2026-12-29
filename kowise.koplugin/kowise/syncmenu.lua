@@ -1,5 +1,6 @@
 local Operations=require("kowise/operations")
 local Options=require("kowise/options")
+local Selection=require("kowise/selection")
 return function(Browser,row,scopes)
     function Browser:selection()
         local rows={}
@@ -10,7 +11,8 @@ return function(Browser,row,scopes)
                 self:onBack()
             end)
         end
-        add("active","Inbox, Later and Shortlist")
+        local feed=Selection.autoDownloadFeed(self.catalog.config)
+        add("active",feed and "Inbox, Later, Shortlist and Feed" or "Inbox, Later and Shortlist")
         add("library","Also prepare loaded Archive items")
         add("shortlist","Starred active items and Shortlist location")
         add("trip","Frozen via Filter → Prepare this view")

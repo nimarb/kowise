@@ -61,12 +61,14 @@ function Browser:invoke(action)
     end
 end
 function Browser:push(mode,id)
+    self.pendingRead=nil
     if mode=="tags" then self.tagQuery=nil end
     self.stack[#self.stack+1]={self.mode,self.selected,self.sheet_page}
     self.mode,self.selected,self.sheet_page=mode,id,1
     self:rebuild()
 end
 function Browser:home()
+    self.pendingRead=nil
     self.readerTags=nil
     self.stack={}
     self.mode="library"
@@ -90,6 +92,7 @@ function Browser:turn(delta)
     local target=p.page+delta
     if target>=1 and target<=p.pages then
         if self.mode=="library" then
+            self.pendingRead=nil
             self.view.page,self.view.anchor=target,nil
         else self.sheet_page=target end
         self:rebuild()
@@ -119,19 +122,27 @@ function Browser:move(d,location)
     end
     self:home()
 end
-function Browser:open(d,entry)
-    if not State.canOpen(d) then
-        if self.mode=="detail" then
-            self.files:queue(d.id)
-            self:push("sync")
-        else self:push("detail",d.id) end
-        return
-    end
-    local path,reason=self.files:readable(d.id,true)
+function Browser:open(id,entry)
+    local path,reason=self.files:readable(id,true)
     if not path then self.host:notice(reason) self:rebuild() return end
-    self.view.anchor=d.id
+    self.view.anchor=id
     self.catalog:saveState("view",self.view)
     self.host:open(path,self,entry)
+end
+
+function Browser:tapArticle(d)
+    local feed=self.view.location=="feed"
+    if feed and self.catalog.config.library.feed_mode=="triage" then return self:push("detail",d.id) end
+    if State.canOpen(d) then return self:open(d.id) end
+    if not feed or not State.canQueue(d) or not self:canDownloadNow() then return self:push("detail",d.id) end
+
+    -- Navigation cancels opening. The transfer bar can repaginate the list by itself.
+    self.pendingRead=d.id
+    self:requestDownload(d,function()
+        if self.pendingRead~=d.id then return end
+        self.pendingRead=nil
+        self:open(d.id)
+    end)
 end
 
 function Browser:resumeCandidate()
@@ -197,7 +208,7 @@ function Browser:library()
     local resume=self.resumeDoc
     if resume then
         m.resume={button("Continue reading · "..(pct(resume) or "").." · "..resume.title,
-            function()self:open(resume)end,nil,true)}
+            function()self:open(resume.id)end,nil,true)}
     end
     local label=v.query or (v.tag and "#"..v.tag) or v.category or (v.ready and "Ready") or "Filter"
     local ascending=Selection.ascending(v)
@@ -223,7 +234,7 @@ function Browser:library()
         local tags=#d.tags>0 and "   #"..table.concat(d.tags,"  #") or ""
         m.rows[#m.rows+1]={article=true,id=d.id,title=d.title,sub=self.compact and status.." · "..meta or meta,
             tags=status..tags,percent=pct(d),cover=d.cover,
-            tap=function()self:open(d)end,more=function()self:push("detail",d.id)end}
+            tap=function()self:tapArticle(d)end,more=function()self:push("detail",d.id)end}
         if self.picks then
             local r=m.rows[#m.rows]
             r.title=(Actions.isPicked(self,d.id) and "☑ " or "☐ ")..r.title
@@ -234,7 +245,7 @@ function Browser:library()
     if page.count==0 then
         local last=self.catalog:state("last_sync")
         local new=not last and libraryStatus.has_docs==0
-        local other=last and last.source and locations[v.location] and not Sources.selected(last.source)[v.location] and Selection.limited(v)
+        local other=last and locations[v.location] and not Sources.selected(last.source)[v.location] and Selection.limited(v)
             and v.location~="all" and not v.preset and not v.query and not v.category and not v.tag and not v.ready
             and self.catalog.config.library.preview_limit>0
         m.empty=new and "Welcome to Kowise" or "No articles in this view"
@@ -256,13 +267,13 @@ function Browser:canDownloadNow()
         and not self.catalog:state("paused_job")
 end
 
-function Browser:requestDownload(d)
+function Browser:requestDownload(d,onDownloaded)
     if not State.canQueue(d) then
         self.host:notice("No download needed.") return
     end
     self.files:queue(d.id)
     if self:canDownloadNow() then
-        self.host:start(self,"download",{d.id})
+        self.host:start(self,"download",{d.id},onDownloaded)
     else
         self.host:notice("Queued for the next sync.")
         self:rebuild()
@@ -304,12 +315,15 @@ function Browser:detail(id)
     local status=(locations[d.location] or "Unknown").." · "..State.label(d,self.host.transfer)..
         " · "..(d.reason or "Saved "..Time.age(d.saved))
     if State.canOpen(d) then
-        add(d.state=="ready" and "Read article" or "Try opening again",status,function()self:open(d)end)
+        add(d.state=="ready" and "Read article" or "Try opening again",status,function()self:open(id)end)
     elseif State.canQueue(d) then
         if self:canDownloadNow() then
             add("Download now","Fetch only this document",function()self:requestDownload(d)end)
         end
-        add(d.state=="removed" and "Restore on device" or "Queue download",status,function()self:open(d)end)
+        add(d.state=="removed" and "Restore on device" or "Queue download",status,function()
+            self.files:queue(id)
+            self:push("sync")
+        end)
     end
     if d.location~="feed" then addEdits({"archive","later","new"}) end
     if d.state=="ready" then
@@ -597,7 +611,7 @@ function Browser:passage(n)
     local rows={}
     local d=self.catalog:detail(n.parent)
     if n.has_anchor==1 and d and d.state=="ready" then
-        rows[#rows+1]=row("Go to highlight","Check the local annotation and jump",function()self:open(d,n)end)
+        rows[#rows+1]=row("Go to highlight","Check the local annotation and jump",function()self:open(d.id,n)end)
     end
     rows[#rows+1]=row("Read highlight",n.passage or "Text not supplied",function()
         self:text("Notebook · "..n.status,(n.passage or "Text not supplied").."\n\n"..(n.note or ""))

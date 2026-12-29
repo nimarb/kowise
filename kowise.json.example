@@ -4,6 +4,7 @@
     "preview_limit": null,
     "locations": ["inbox"],
     "layout": "triage",
+    "feed_mode": "triage",
     "index_article_text": false,
     "saved_views": {},
     "sort_orders": {}

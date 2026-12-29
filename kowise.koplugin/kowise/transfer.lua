@@ -19,7 +19,7 @@ end
 
 function Transfer.detach(host)
     if current and current.host==host then
-        current.host,current.reader,current.batchBrowser=nil,nil,nil
+        current.host,current.reader,current.origin=nil,nil,nil
     end
     host.transfer=nil
     host.transferResult=nil
@@ -117,7 +117,7 @@ local function finish(job,ok,result)
     host.transferResult=summary
     local browser=host.browser
     if complete then
-        if job.batch and browser and browser==job.batchBrowser and browser.mode==job.batchMode then
+        if job.batch and browser and browser==job.origin and browser.mode==job.batchMode then
             browser.view.page,browser.view.anchor=1,nil
             browser:home()
         elseif job.initialPosition and host==job.reader and host.managed
@@ -134,6 +134,9 @@ local function finish(job,ok,result)
             host:updateTransfer(true)
         end
     end)
+    if complete and result.ready==1 and job.onDownloaded and browser and browser==job.origin then
+        browser:invoke(job.onDownloaded)
+    end
 end
 
 function Transfer.run(host,work,batch,syncPosition,plan)
@@ -141,7 +144,7 @@ function Transfer.run(host,work,batch,syncPosition,plan)
     local job=setmetatable({host=host,profile=host:profile(),catalog=host.catalog,
         batch=batch,plan=plan,text=plan and Operations.names[plan.kind] or "Starting sync"},Transfer)
     if batch then
-        job.batchBrowser=host.browser
+        job.origin=host.browser
         job.batchMode=host.browser and host.browser.mode
     elseif syncPosition and host.managed then
         job.reader=host
@@ -202,7 +205,7 @@ function Transfer.saveLink(host,url)
     end)
 end
 
-function Transfer.startOperation(host,browser,kind,ids)
+function Transfer.startOperation(host,browser,kind,ids,onDownloaded)
     if current or browser and browser.closed then return end
     local c=host.catalog
     local paused=c:state("paused_job")
@@ -226,6 +229,8 @@ function Transfer.startOperation(host,browser,kind,ids)
         if host.managed then host.ui:saveSettings() end
         local options=Operations.options(host,plan,resuming)
         Transfer.run(host,function(job,active)
+            -- Opening belongs to this tap, never to a resumed download.
+            if onDownloaded then job.origin,job.onDownloaded=browser,onDownloaded end
             return Operations.execute(job,active,options,token)
         end,options.metadata_only,options.progress,plan)
     end)
