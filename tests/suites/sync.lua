@@ -272,10 +272,12 @@ test("Pending pages reach every change and highlight, uploads have independent l
     end
     c:capture(f:readable(d.id),marks,0.2)
     local w=widget(c,f)
-    display.find("0 pending")
+    display.find("Page 1 / 1 (0 articles / 0 DL'd / 0 pending)")
     c.config:set("sync","upload_edits",true) c.config:set("sync","upload_highlights",true)
     w:rebuild() display.paint(w)
-    display.tap(w,"260 pending")
+    display.find("Page 1 / 1 (0 articles / 0 DL'd / 260 pending)")
+    display.tap(w,"Sync","hold")
+    display.tap(w,"Pending & review")
     local count=0
     repeat
         count=count+#w.model.rows

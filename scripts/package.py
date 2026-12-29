@@ -15,7 +15,7 @@ target = out / (plugin.name + ".zip")
 
 modules = """
     actions browser catalog content db export file_state files media migrations notebook operations
-    options outbox position preferences resize runner screen selection settings sources sync syncmenu time transfer transport
+    options outbox position preferences resize runner screen selection settings sources sync syncmenu tabs time transfer transport
 """.split()
 files = {
     "_meta.lua": plugin / "_meta.lua",

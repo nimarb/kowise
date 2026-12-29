@@ -34,7 +34,10 @@ function Settings:apply(data)
         if not Options.swipes[self.reading[key]] then self.reading[key]="page" end
     end
     local lib=self.library
-    if not Options.layouts[lib.layout] then lib.layout="triage" end
+    if not Options.tabs[lib.layout] then lib.layout="triage" end
+    local tabs=Settings.readTabs(lib.tabs)
+    self.customTabs=tabs~=nil
+    lib.tabs=tabs or Settings.defaultTabs(lib.layout)
     if not Options.feedModes[lib.feed_mode] then lib.feed_mode="triage" end
     -- Retired fixed lists must not start downloading the entire active library.
     if self.downloads.selection=="trip" then self.downloads.selection="manual" end
@@ -134,6 +137,38 @@ function Settings.view(v)
     if type(v.reverse)=="boolean" then view.reverse=v.reverse end
     if view.location=="inbox" then view.location="new" end
     return view
+end
+
+function Settings.defaultTabs(layout)
+    local tabs={}
+    for i,loc in ipairs(Options.tabs[layout or "triage"]) do
+        tabs[i]={name=Options.locations[loc],location=loc}
+    end
+    return tabs
+end
+
+-- A tab is a named view. Only its display name identifies it locally.
+function Settings.readTabs(list)
+    if type(list)~="table" or #list<1 or #list>Options.maxTabs then return end
+    local tabs,seen={},{}
+    for i,t in ipairs(list) do
+        if not object(t) or type(t.name)~="string" then return end
+        local name=t.name:match("^%s*(.-)%s*$")
+        local view=Settings.view(t)
+        if name=="" or seen[name] or not Options.locations[view.location] then return end
+        seen[name]=true
+        view.name=name
+        tabs[i]=view
+    end
+    return tabs
+end
+
+function Settings:saveTabs(list)
+    local tabs=assert(Settings.readTabs(list))
+    for _,tab in ipairs(tabs) do
+        if tab.location=="new" then tab.location="inbox" end
+    end
+    self:set("library","tabs",tabs)
 end
 
 function Settings:saveEntry(key,name,value)

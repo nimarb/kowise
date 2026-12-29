@@ -303,7 +303,7 @@ test("storage previews unopened copies and rechecks pins, sidecars and pending w
     assert(not f:removeCopy(approved))
     f:pin("delete",false)
     local w=widget(c,f)
-    display.tap(w,"Actions")
+    display.tap(w,"Menu")
     display.tap(w,"Storage")
     display.tap(w,"Review downloads")
     display.tapCheckbox(w,"A day delete",false)

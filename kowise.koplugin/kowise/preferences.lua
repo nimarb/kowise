@@ -1,20 +1,6 @@
 local Options=require("kowise/options")
 local Sources=require("kowise/sources")
 return function(Browser,row,checkbox,locations,sourceText,scopes)
-    function Browser:layout()
-        local rows={}
-        for _,layout in ipairs({"triage","classic","shortlist"}) do
-            local tabs=Options.tabs[layout]
-            local labels={}
-            for i,loc in ipairs(tabs) do labels[i]=locations[loc] end
-            rows[#rows+1]=row(Options.layouts[layout],table.concat(labels,", "),function()
-                self.catalog.config:set("library","layout",layout)
-                self:setView({location=tabs[1]})
-            end)
-        end
-        return "Library layout",rows
-    end
-
     function Browser:editLimit(library)
         local c=self.catalog
         local key=library and "preview_limit" or "per_sync"
@@ -95,7 +81,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
                 if s:match("%S") then self.host:setToken(s:match("^%s*(.-)%s*$"),self) end
             end,"password")
         end)
-        section("Library","Previews, sources, layout and Feed mode","librarySettings")
+        section("Library","Previews, sources, tabs and Feed mode","librarySettings")
         section("Downloads","Selection, storage and images","downloadSettings")
         section("Reading","Formatting, size, gestures and auto-archive","readingSettings")
         section("Sync","Offline mode, uploads and position","syncSettings")
@@ -112,8 +98,9 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
                 self:push("sources",Sources.selected(c.config.source))
             end)
         end
-        rows[#rows+1]=row("Library layout",Options.layouts[c.config.library.layout],
-            function()self:push("layout")end)
+        local names={}
+        for i,tab in ipairs(c.config.library.tabs) do names[i]=tab.name end
+        rows[#rows+1]=row("Library tabs",table.concat(names,", "),function()self:push("libraryTabs")end)
         rows[#rows+1]=row("Feed mode",Options.feedModes[c.config.library.feed_mode],
             function()self:push("feedMode")end)
         return "Library",rows
