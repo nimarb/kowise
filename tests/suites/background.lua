@@ -1,6 +1,6 @@
 local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
-local sync,listed,widget,display,machine=helpers.sync,helpers.listed,helpers.widget,helpers.display,helpers.machine
+local sync,listed,widget=helpers.sync,helpers.listed,helpers.widget
 
 test("a nonmodal worker follows KOReader between hosts, pauses and resumes only missing files",function()
     local trap=require("ui/trapper")
@@ -35,9 +35,7 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
     end
     local h=boot()
     h:start(h.browser,"download",ids)
-    display.paint(h.browser)
-    display.find("Pause")
-    display.tap(h.browser,"Later")
+    h.browser:setView({location="later"})
     eq(#calls,0)
     local job=h.transfer
     require("ui/uimanager"):close(h.browser)
@@ -49,12 +47,9 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
     eq(calls[1],"t1")
     assert(coroutine.resume(co,true)) -- conversion worker
     assert(f:readable("t1"))
-    display.paint(nextHost.browser)
-    display.find("Downloading 2 of 2")
-    display.tap(nextHost.browser,"Pause")
+    nextHost:pauseTransfer()
     eq(coroutine.status(co),"dead")
     eq(nextHost.transfer,nil)
-    assert(nextHost.transferResult.text:find("Paused"))
     eq(nextHost.transferResult.completed,1)
     eq(nextHost.transferResult.total,2)
     assert(not nextHost.transferResult.complete)
@@ -68,7 +63,7 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
     eq(calls[2],"t2")
     assert(f:readable("t2"))
     assert(nextHost.transferResult.complete)
-    local clearOld=display.later
+    local clearOld=require("ui/uimanager").later
     clearOld()
     eq(nextHost.transferResult,nil)
     c:ingest({item("t3")})
@@ -171,14 +166,13 @@ test("starting sync from a book closes the panel and keeps a page turned during 
     local jumps=0
     function h:resumePosition()jumps=jumps+1 end
     local function run(position)
-        h.browser=widget(c,files(c),h)
-        h.browser:push("sync")
+        h.browser={mode="sync",onCloseWidget=function()h.browser=nil end}
         require("kowise/transfer").run(h,function()
             eq(h.browser,nil)
             h.ui.view.footer.percent_finished=position
             return {message="Done"}
         end,nil,true)
-        eq(h.transferResult.text,"Done")
+        assert(h.transferResult.complete)
     end
     run(0.3)
     eq(jumps,0)
@@ -187,52 +181,20 @@ test("starting sync from a book closes the panel and keeps a page turned during 
     c:close()
 end)
 
-test("reader progress fits spare margins and falls back to a thin edge in tight layouts",function()
-    local margin=90
-    local view={view_mode="page",footer_visible=true,footer={getHeight=function()return 35 end},
-        document={getPageMargins=function()return {top=0,bottom=margin}end},
-        registerViewModule=function(self,_,bar)bar.view=self end}
-    local host={ui={view=view},transfer={text="Downloading",completed=1,total=4}}
-    local bar=require("kowise/screen").readerBar(host)
-    eq(bar.onTap,nil)
-    local rects={}
-    local bb={paintRect=function(_,x,y,w,h)rects[#rects+1]={x=x,y=y,w=w,h=h}end}
-    for _,size in ipairs({{758,1024},{1024,758},{1264,1680}}) do
-        display.w,display.h=size[1],size[2]
-        display.items={}
-        margin=90
-        bar:paintTo(bb,0,0)
-        local text=display.find("Kowise: Downloading")
-        assert(text.y>=display.h-margin and text.y+text.h<=display.h-35)
-        margin=0
-        display.items={}
-        bar:paintTo(bb,0,0)
-        eq(#display.items,0)
-        eq(rects[#rects].w,math.floor(display.w/4))
-        eq(rects[#rects].y,0)
-    end
-    host.transfer=nil
-    rects={}
-    bar:paintTo(bb,0,0)
-    eq(#rects,0)
-end)
-
 test("note and tag editors keep changes received in a background refresh",function()
     local c=catalog()
     local d=item("parallel",{notes="original",tags={"A"}})
     c:ingest({d})
     local w=widget(c,files(c))
-    local editors={}
-    function w:input(_,_,fn)editors[#editors+1]=fn end
-    w:note(c:detail(d.id))
-    w:push("tags",d.id)
-    display.paint(w)
-    display.tap(w,"New tag")
+    local saveNote
+    function w:input(_,_,fn)saveNote=fn end
+    local snapshot=c:detail(d.id)
+    w:note(snapshot)
     d.notes="phone note"
     d.tags={"A","phone"}
     c:ingest({d})
-    editors[1]("Kindle note")
-    editors[2]("kindle")
+    saveNote("Kindle note")
+    w:toggle(snapshot,"kindle")
     local r=sync(c,function(q)
         if q.op=="get" then return listed({d}) end
         eq(q.body.notes,nil)
@@ -297,9 +259,7 @@ test("pause before dispatch leaves a throttled highlight eligible and never post
 end)
 
 test("offscreen body progress dirties only the transfer bar",function()
-    local c=catalog()
-    c:ingest({item("visible")})
-    local h=machine(c)
+    local h={browser={mode="library",model={rows={{id="visible"}}}}}
     local refreshes={}
     function h:updateTransfer(layout)refreshes[#refreshes+1]=not not layout end
     local job=setmetatable({host=h},require("kowise/transfer"))
@@ -311,5 +271,4 @@ test("offscreen body progress dirties only the transfer bar",function()
     eq(refreshes[2],false)
     eq(refreshes[3],true)
     eq(refreshes[4],true)
-    c:close()
 end)

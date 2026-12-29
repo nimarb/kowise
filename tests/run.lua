@@ -96,9 +96,7 @@ local function widget(c,f,host)
     h.hasToken=h.hasToken or function()return false end
     h.confirm=h.confirm or function(_,_,cb)cb()end
     h.notice=h.notice or function(self,msg)self.last=msg end
-    local w=require("kowise/browser"):new{catalog=c,files=f,host=h}
-    display.paint(w)
-    return w
+    return require("kowise/browser"):new{catalog=c,files=f,host=h}
 end
 local function machine(c)
     local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),
@@ -106,10 +104,8 @@ local function machine(c)
     function h:notice(s)self.last=s end
     function h:confirm(_,fn)fn()end
     function h:token()return "test-token" end
-    h.browser=widget(c,h.files,h)
     return h
 end
-
 
 -- A fresh fake KOReader profile, with no network or device dependencies.
 local actions,fm={},{}

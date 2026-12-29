@@ -53,7 +53,7 @@ The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile.
 
 ## Running tests
 
-Test what a setting changes, such as whether Airplane mode blocks requests. Skip tests that only check a default, an obsolete key being ignored, or a value surviving a save and reload.
+Test what a setting changes, such as whether Airplane mode blocks requests. Exercise current behavior directly through the catalog, operations or action callbacks. Skip compatibility, migration, default-value and simple save-and-reload tests. Check layout, labels and typography in the [Mac preview](#mac-preview).
 
 On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. Set `RELEASE_TAG=v1.0.0` to check the packaged version too.
 
@@ -68,7 +68,7 @@ KOWISE_SUITE=operations sh tests/run.sh
 KOWISE_STRESS=1 sh tests/package.sh
 ```
 
-- [The test runner](tests/run.lua) exercises the released plugin loader, events, SQLite binding, JSON, SHA-256, widget hierarchy, gestures and geometry. Test doubles provide the host lifecycle, fonts, drawing, radios and Reader replies. Use a filename from [tests/suites](tests/suites/) without its extension to run one suite.
+- [The test runner](tests/run.lua) exercises the released plugin loader, events, SQLite binding, JSON, SHA-256, and widget hierarchy. One gesture test draws the browser to check tap, hold, swipe and article targeting after rotation. Test doubles provide the host lifecycle, fonts, drawing, radios and Reader replies. Use a filename from [tests/suites](tests/suites/) without its extension to run one suite.
 - [The package check](tests/package.sh) builds the ZIP, extracts it into a temporary directory and runs the tests there. Repeat with each target release directory.
 - `KOWISE_STRESS=1` adds [the catalog stress test](tests/suites/catalog.lua). It imports 50,000 synthetic documents into SQLite, reopens the database, checks navigation, search and filtering, and verifies that a 25-item refresh needs one metadata request.
 
@@ -102,7 +102,7 @@ With the preview app installed, run [the image checks](tests/resize.lua) against
 
 ## Verification results
 
-- **Desktop tests** used components from the Kindle, KindlePW2 and KindleHF packages on macOS. Layout checks covered 600 × 800, 758 × 1024, 1072 × 1448, 1236 × 1648 and 1264 × 1680 in both orientations using KOReader's framebuffer scaling and simulated drawing.
+- **Desktop tests** used components from the Kindle, KindlePW2 and KindleHF packages on macOS. Earlier layout checks covered 600 × 800, 758 × 1024, 1072 × 1448, 1236 × 1648 and 1264 × 1680 in both orientations using KOReader's framebuffer scaling and simulated drawing.
 - **Portable settings** were checked offline in the macOS KOReader app. A 600 × 800 session saved a UI change to JSON. After a PC edit, a 1264 × 1680 session picked up the new sort order and preserved the saved view.
 - **Read-only Reader test** authenticated and loaded 25 Inbox previews in one request. Reading fractions matched on all 25. None had tags, so the tag display and filter check used a temporary local tag. Native macOS KOReader reopened five downloaded articles offline and rendered 109 pages, 26 inline images and five covers. No account data was changed.
 - **Open macOS issue**. One background worker exited in the system resolver during the first live preview request. A manual retry completed. Three subsequent local worker checks succeeded. The cause remains open.
