@@ -176,12 +176,14 @@ function Actions.cleanup(w,picks)
     for _,d in ipairs(list) do
         local selected
         for i,pick in ipairs(picks) do if pick.id==d.id then selected=i end end
-        rows[#rows+1]=row((selected and "☑ " or "☐ ")..d.title,amount(d.bytes).." (ID: "..d.id..")",function()
+        local entry=row(d.title,amount(d.bytes).." (ID: "..d.id..")",function()
             if selected then table.remove(picks,selected)
             elseif #picks<20 then picks[#picks+1]=d
             else w.host:notice("Review these 20 downloads first.") end
             w:rebuild()
         end)
+        entry.checked=selected~=nil
+        rows[#rows+1]=entry
     end
     return "Local copies",rows,page,pages
 end

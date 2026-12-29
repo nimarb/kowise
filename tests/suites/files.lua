@@ -306,7 +306,7 @@ test("storage previews unopened copies and rechecks pins, sidecars and pending w
     display.tap(w,"Actions")
     display.tap(w,"Storage")
     display.tap(w,"Review downloads")
-    display.tap(w,"☐ A day delete")
+    display.tapCheckbox(w,"A day delete",false)
     display.tap(w,"Remove 1 downloads")
     assert(f:readable("delete"))
     display.tap(w,"Confirm removal")

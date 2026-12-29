@@ -100,6 +100,85 @@ test("close, article actions and page arrows share the same column across menus"
     c:close()
 end)
 
+local function center(text)
+    local box=display.find(text)
+    return box.x+box.w/2
+end
+
+test("toolbar, footer and side controls stay aligned through edits and transfers",function()
+    local c=catalog()
+    local docs={}
+    for i=1,16 do docs[i]=item("story"..i) end
+    c:ingest(docs)
+    local w=widget(c,files(c))
+    for _,dims in ipairs({{600,800},{758,1024},{1024,758},{1794,2194}}) do
+        display.w,display.h=dims[1],dims[2]
+        w:onScreenResize()
+        display.paint(w)
+        for i,b in ipairs(w.model.tools) do
+            assert(math.abs(center(b.text)-center(w.model.stats[i].text))<=1)
+        end
+        local page=w.model.footer[3].text
+        local actions,edge=center("Actions"),center("×")
+        assert(math.abs(center(page)-display.w/2)<=1)
+        local footer=display.lines[#display.lines]
+        eq(footer,display.h-w.foot)
+        assert(footer-display.lines[#display.lines-1]>=w.rowh)
+        c:edit("story1","location","archive")
+        w:rebuild()
+        display.paint(w)
+        eq(center("Actions"),actions)
+        assert(math.abs(center(w.model.footer[3].text)-display.w/2)<=1)
+        display.tap(w,"Undo")
+        display.tap(w,"Actions")
+        eq(w.model.header[3],nil)
+        display.tap(w,"Storage")
+        assert(math.abs(center("×")-edge)<=1)
+        display.tap(w,"×")
+        w.host.transfer={text="Downloading"}
+        w:rebuild()
+        display.paint(w)
+        assert(math.abs(center("Pause")-edge)<=1)
+        w.host.transfer=nil
+    end
+    display.w,display.h=1264,1680
+    c:close()
+end)
+
+test("progress, mixed covers and checkboxes preserve article alignment",function()
+    local c=catalog()
+    c:ingest({item("a"),item("b",{reading_progress=0.58}),item("c")})
+    local w=widget(c,files(c))
+    for _,compact in ipairs({true,false}) do
+        w.compact=compact
+        w:rebuild()
+        w.model.rows[2].cover="missing.png"
+        display.paint(w)
+        local dots={}
+        for _,box in ipairs(display.items) do
+            if box.text=="•••" then dots[#dots+1]=box end
+        end
+        eq(dots[2].y-dots[1].y,w.rowh)
+        eq(dots[3].y-dots[2].y,w.rowh)
+        assert(display.find("58%").y>=dots[2].y+dots[2].h)
+        eq(display.find("A day a").x,display.find("A day b").x)
+        eq(display.find("A day c").x,display.find("A day b").x)
+        eq(display.find("A day a").x>display.w*0.1,not compact)
+    end
+    display.tap(w,"Actions")
+    display.tap(w,"Select articles")
+    local first=w.model.rows[1]
+    eq(display.find(first.title).x,display.find(first.sub).x)
+    display.tap(w,"☐")
+    eq(display.checked(first.title),true)
+    display.tap(w,"Cancel")
+    display.tap(w,"Menu")
+    display.tap(w,"Reading")
+    eq(display.find("Compact list").x,display.find("More titles, no covers").x)
+    eq(display.find("Compact list").x,display.find("Swipe left").x)
+    c:close()
+end)
+
 test("Menu and the title open the first settings page directly",function()
     local c=catalog()
     local w=widget(c,files(c))
@@ -108,7 +187,7 @@ test("Menu and the title open the first settings page directly",function()
         eq(w.mode,"settings")
         eq(w.model.page,1)
         display.find("Settings")
-        display.find("×")
+        eq(w.model.header[3],nil)
         display.find("Reader access token")
         display.tap(w,"Downloads")
         display.find("Settings → Downloads")
@@ -129,9 +208,46 @@ test("Menu and the title open the first settings page directly",function()
     eq(w.mode,"library")
     eq(#w.stack,0)
     display.tap(w,"Actions")
-    display.tap(w,"Storage")
-    display.tap(w,"List")
+    display.tap(w,"Settings")
+    display.find("×")
+    display.tap(w,"‹ Back")
+    eq(w.mode,"actions")
+    eq(w.model.header[3],nil)
+    display.tap(w,"‹ Back")
     eq(w.mode,"library")
+    c:close()
+end)
+
+test("only nested screens offer a shortcut back to the library",function()
+    local c=catalog()
+    c:ingest({item("story")})
+    local w=widget(c,files(c))
+    for _,button in ipairs({"Filter","Moved ↓","Actions","•••","0 pending","Sync"}) do
+        display.tap(w,button,button=="Sync" and "hold" or "tap")
+        eq(w.model.header[3],nil)
+        display.tap(w,"‹ Back")
+        eq(w.mode,"library")
+    end
+    display.tap(w,"Filter")
+    display.tap(w,"Tags")
+    display.tap(w,"×")
+    eq(w.mode,"library")
+    eq(#w.stack,0)
+    c:close()
+end)
+
+test("the downloaded count toggles the local copies filter",function()
+    local c=catalog()
+    local f=files(c)
+    local docs={}
+    for i=1,4 do docs[i]=item("story"..i,{html_content="Contents"}) end
+    c:ingest(docs)
+    for i=1,3 do assert(f:save(docs[i])) end
+    local w=widget(c,f)
+    display.tap(w,"3 downloaded")
+    eq(#w.model.rows,3)
+    display.tap(w,"3 downloaded")
+    eq(#w.model.rows,4)
     c:close()
 end)
 
@@ -316,19 +432,19 @@ test("limits are editable on a small Paperwhite without syncing and persist inde
     display.tap(w,"Preview limit")
     eq(c.config.library.preview_limit,25)
     display.tap(w,"Load from")
-    display.tap(w,"☑ All locations")
-    display.tap(w,"☐ Inbox")
+    display.tapCheckbox(w,"All locations",true)
+    display.tapCheckbox(w,"Inbox",false)
     display.tap(w,"Apply")
     eq(c.config.source,"new")
     display.tap(w,"Load from")
-    display.tap(w,"☐ Archive")
+    display.tapCheckbox(w,"Archive",false)
     w:onBack()
     display.paint(w)
     eq(c.config.source,"new")
     display.tap(w,"Load from")
-    display.tap(w,"☑ Inbox")
-    display.tap(w,"☐ Archive")
-    display.tap(w,"☐ Later")
+    display.tapCheckbox(w,"Inbox",true)
+    display.tapCheckbox(w,"Archive",false)
+    display.tapCheckbox(w,"Later",false)
     display.tap(w,"Apply")
     eq(c.config.source,"later,archive")
     eq(w.view.location,"all")
@@ -409,10 +525,10 @@ test("multi-select spans pages, tags are additive and group archive has a single
     local function selectTwo()
         display.tap(w,"Actions")
         display.tap(w,"Select articles")
-        display.tap(w,"☐ A day row01")
+        display.tapCheckbox(w,"A day row01",false)
         display.tap(w,"›")
         local other=w.model.rows[1].id
-        display.tap(w,"☐ A day "..other)
+        display.tapCheckbox(w,"A day "..other,false)
         display.tap(w,"Review")
         display.find("2 selected")
         return other
@@ -476,14 +592,18 @@ test("new profiles enable plain formatting and media while each upload switch st
     w:push("advanced")
     local found={}
     for _,screen in ipairs({"advanced","readingSettings","syncSettings"}) do
-      local _,rows=w[screen](w)
-      for _,r in ipairs(rows) do
-        found[r.title]=true
-        if r.title=="☑ Allow external downloads" or r.title=="☑ Simplify article formatting" then r.tap() end
+        local _,rows=w[screen](w)
+        for _,r in ipairs(rows) do
+            found[r.title]=r.checked
+            if r.title=="Allow external downloads" or r.title=="Simplify article formatting" then
+                eq(r.checked,true)
+                r.tap()
+            end
+        end
     end
-    end
-    assert(found["☐ Upload highlights and notes to Readwise"] and found["☐ Sync reading position"])
-    assert(found["☐ Upload moves, tags and article notes"])
+    eq(found["Upload highlights and notes to Readwise"],false)
+    eq(found["Sync reading position"],false)
+    eq(found["Upload moves, tags and article notes"],false)
     c:close()
     c=catalog(path,758)
     eq(c.config.downloads.external,false)
@@ -564,12 +684,13 @@ test("tags page through SQL, searchable across pages, clearing search returns to
     display.tap(w,"Search tags")
     display.type(w,"4999")
     eq(#w.model.rows,1)
-    display.tap(w,"☐ #tag-4999")
+    display.tapCheckbox(w,"#tag-4999",false)
     eq(table.concat(c:detail("another").tags,","),"existing,tag-4999")
     eq(w.tagQuery,"4999")
     display.tap(w,"Clear")
     eq(w.model.page,1)
-    eq(w.model.rows[1].title,"☑ #existing")
+    eq(w.model.rows[1].title,"#existing")
+    eq(w.model.rows[1].checked,true)
     display.tap(w,"Search tags")
     display.type(w,"no-such-tag")
     display.find("No matching tags")
@@ -599,11 +720,11 @@ test("manual sync on tap, details on hold, configurable row swipes and optional 
     eq(calls[1][1],"sync")
     w:push("readingSettings")
     display.paint(w)
-    display.tap(w,"☑ Continue reading")
+    display.tapCheckbox(w,"Continue reading",true)
     display.tap(w,"Swipe left")
-    display.tap(w,"☐ Archive")
+    display.tapCheckbox(w,"Archive",false)
     display.tap(w,"Swipe right")
-    display.tap(w,"☐ Download")
+    display.tapCheckbox(w,"Download",false)
     w:home()
     display.paint(w)
     assert(not w.resumeDoc)
