@@ -3,14 +3,13 @@ local Sources=require("kowise/sources")
 return function(Browser,row,checkbox,locations,sourceText,scopes)
     function Browser:layout()
         local rows={}
-        for _,option in ipairs({
-            {"triage","Triage","Inbox, Later, Archive, Feed, All"},
-            {"classic","Classic","Later, Archive, Feed, All"},
-            {"shortlist","Shortlist","Later, Shortlist, Archive, Feed, All"},
-        }) do
-            rows[#rows+1]=row(option[2],option[3],function()
-                self.catalog.config:set("library","layout",option[1])
-                self:setView({location=option[1]=="triage" and "new" or "later"})
+        for _,layout in ipairs({"triage","classic","shortlist"}) do
+            local tabs=Options.tabs[layout]
+            local labels={}
+            for i,loc in ipairs(tabs) do labels[i]=locations[loc] end
+            rows[#rows+1]=row(Options.layouts[layout],table.concat(labels,", "),function()
+                self.catalog.config:set("library","layout",layout)
+                self:setView({location=tabs[1]})
             end)
         end
         return "Library layout",rows

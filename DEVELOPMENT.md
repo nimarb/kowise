@@ -47,7 +47,7 @@ Install a macOS [KOReader build](https://github.com/koreader/koreader/releases/t
 The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile. The first command reuses `.preview/profile-v1/`. The second creates a separate profile. [The preview patch](scripts/preview.lua) seeds 14 fictional articles and disables account access.
 
 1. Open **The last train to the coast**. Its source contains oversized red text and an undersized heading. Check that the body size is consistent, then turn pages and highlight a passage.
-2. Use **Navigation → Kowise → Edit tags → Search tags**. Search for part of a tag, toggle a result, clear the search and tap **Done**. Reopen the menu, check the tag count and tap **Mark as read**. Verify the page stays open. Choose **Navigation → Return to KOWise** and check for 100% in the list. Try **••• → Archive article** and **Undo**, then select several articles across pages.
+2. Use **Navigation → Kowise → Edit tags → Search tags**. Type part of a tag in the inline field and check that results update as you type. Select a result, clear the search and check that selected tags appear first. Tap **Done** and reopen the menu to **Mark as read**. Verify the page stays open. Choose **Navigation → Return to KOWise** and check for 100% in the list. Try **••• → Archive article** and **Undo**. The article menu should stay open until you tap **Back**. Then select several articles across pages.
 3. Choose **Sync → Try transfer demo**. Turn pages during eight simulated downloads. Pause from the library or the reader menu.
 4. Resize the window and switch library tabs. Quit and reopen the same profile to check persistence.
 

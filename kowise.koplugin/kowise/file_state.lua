@@ -15,7 +15,7 @@ function State.canQueue(d)
 end
 function State.label(d,transfer)
     if transfer and transfer.item==d.id and d.state~="ready" then return "Downloading" end
-    if d.state=="ready" then return (d.media or 0)>0 and "Text only" or "Ready" end
+    if d.state=="ready" then return (d.media or 0)>0 and "Text only" or "Downloaded" end
     return names[d.state] or "Online only"
 end
 return State

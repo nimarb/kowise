@@ -34,7 +34,7 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `token` | Unset | Your [Readwise access token](https://readwise.io/access_token). Changing it in KOWise disables all three upload options. |
 | `library.preview_limit` | `100` | Previews per batch for Library and separately for Feed when selected. `0` loads the full inventory. |
 | `library.locations` | `["inbox"]` | Locations to preview. Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
-| `library.layout` | `"triage"` | All layouts show Later, Archive, Feed and All. `triage` adds Inbox, `shortlist` adds Shortlist and `classic` shows just the four. |
+| `library.layout` | `"triage"` | `triage` shows Inbox, Feed, Later, Archive and All. `classic` shows Later, Feed, Archive and All. `shortlist` adds Shortlist after Feed in the classic layout. |
 | `library.feed_mode` | `"triage"` | Tap a Feed article for actions (`triage`) or to download and open it (`read`). |
 | `library.index_article_text` | `false` | Store article text locally for offline search. |
 | `library.saved_views` | `{}` | Named views with saved filters, searches and sorting. |

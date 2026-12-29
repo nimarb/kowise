@@ -197,7 +197,7 @@ function Actions.confirmRemoval(w,picks)
         preview[#preview+1]=file
         bytes=bytes+file.bytes
     end
-    w:push("removePreview",{list=preview,bytes=bytes})
+    w:push("removePreview",{list=preview,bytes=bytes,fromDetail=w.mode=="detail"})
 end
 function Actions.removePreview(w,preview)
     local rows={row("Confirm removal",amount(preview.bytes).." · local files only",function()
@@ -206,7 +206,7 @@ function Actions.removePreview(w,preview)
             for _,d in ipairs(preview.list) do
                 if w.files:removeCopy(d) then count=count+1 end
             end
-            w:home()
+            if preview.fromDetail then w:onBack() else w:home() end
             w.host:notice(count.." removed · "..(#preview.list-count).." skipped")
         end)
     end)}
