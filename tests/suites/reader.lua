@@ -89,8 +89,8 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     eq(w.model.rows[1].title,"☑ #z-last")
     eq(w.model.rows[1].sub,nil)
     display.tap(w,"☑ #z-last")
-    function w:input(_,_,fn)fn("  #LPH ")end
     display.tap(w,"Search tags")
+    display.type(w,"  #LPH ")
     display.tap(w,"☐ #alpha")
     eq(w.tagQuery,"LPH")
     display.tap(w,"Clear")
@@ -137,7 +137,7 @@ test("reader menu updates per article, marking read keeps the page and queues pr
         return labels
     end
     local before=menu()
-    assert(before["Edit tags (1)"] and before["Archive & next"] and not before["Return to KOWise"])
+    assert(before["Edit tags"] and before["Archive & next"] and not before["Return to KOWise"])
     assert(not before["Settings"] and not before["Offline & sync"] and not before["Resume transfer"])
     before["Mark as read"]()
     eq(summary.status,"complete")
@@ -161,9 +161,8 @@ test("reader menu updates per article, marking read keeps the page and queues pr
     h:onSaveSettings()
     eq(c:status().edits,1)
     eq(helpers.firstChange(c).field,"location")
-    assert(c:edit(d.id,"tags",{"travel","other"}))
     local after=menu()
-    assert(after["Edit tags (2)"] and after["Browse library (keep article open)"])
+    assert(after["Browse library (keep article open)"])
     assert(not after["Mark as read"] and not after["Archive & next"])
     c:saveState("paused_job",{kind="download"})
     assert(menu()["Resume transfer"])

@@ -9,7 +9,7 @@ local Browser=Panel:extend{}
 local Options=require("kowise/options")
 local Settings=require("kowise/settings")
 local sorts=Options.sorts
-local presets={downloads="All downloads",missing="Missing",partial="Text only",failed="Failed",trip="Trip list",library="Library",shortlist="Shortlist",continue="In progress",pending="Changes",
+local presets={shortlist="Shortlist",continue="In progress",pending="Changes",
     quick="Quick reads",long="Long reads",recent="Recent",pinned="Pinned",notebook="Notebook"}
 local locations={new="Inbox",later="Later",archive="Archive",all="All",feed="Feed",shortlist="Shortlist"}
 
@@ -40,7 +40,7 @@ function Browser:init()
     self:configure()
     local view=self.catalog:state("view")
     if not view then
-        local first=self.catalog.config.library.layout=="triage" and "new" or "later"
+        local first=Options.tabs[self.catalog.config.library.layout][1]
         local selected=Sources.selected(self.catalog.config.source)
         view={location=selected[first] and first or self.catalog.config.source=="feed" and "feed" or "all"}
     end
@@ -76,6 +76,7 @@ function Browser:home()
     self:rebuild()
 end
 function Browser:onBack()
+    self:closeTagSearch()
     if self.readerTags and #self.stack==0 then UI:close(self) return true end
     if self.mode=="library" and self.picks then self.picks=nil self:rebuild() return true end
     local prior=table.remove(self.stack)
@@ -140,7 +141,7 @@ function Browser:move(d,location)
         self.host:notice("A move is being sent or needs review. Open Sync details → Pending & review.")
         return
     end
-    self:home()
+    self:rebuild()
 end
 function Browser:open(id,entry)
     local path,reason=self.files:readable(id,true)
@@ -199,17 +200,12 @@ function Browser:library()
     local m={page=page.page,pages=page.pages,rows={},tabs={}}
     local libraryStatus=self.catalog:status()
     local layout=self.catalog.config.library.layout
-    local title=presets[v.preset] or "Kowise"
-    if v.location=="feed" or v.location=="shortlist" then title=locations[v.location] end
-    m.header={button("Views",function()self:push("views")end,.2),
-        button(title,function()self:push("views")end,.43,true,24),
+    m.header={button("Views",function()self:push("views")end,.30),
+        button("KOWise",function()self:push("views")end,.40,true,24),
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
-            width=.24,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
+            width=.19,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
         button("×",function()self:onBack()end,nil,false,27)}
-    local tabs=layout=="classic" and {"later","archive","feed","all"}
-        or layout=="shortlist" and {"later","shortlist","archive","feed","all"}
-        or {"new","later","archive","feed","all"}
-    for _,loc in ipairs(tabs) do
+    for _,loc in ipairs(Options.tabs[layout]) do
         local b=button(locations[loc],function()
             -- Restore the visible article even if the transfer bar changed page size.
             local first=self.model.rows[1]
@@ -234,7 +230,7 @@ function Browser:library()
         m.resume={button("Continue reading · "..(pct(resume) or "").." · "..resume.title,
             function()self:open(resume.id)end,nil,true)}
     end
-    local label=v.query or (v.tag and "#"..v.tag) or v.category or (v.ready and "Ready") or "Filter"
+    local label=v.query or (v.tag and "#"..v.tag) or v.category or (v.ready and "Downloaded") or "Filter"
     local ascending=Selection.ascending(v)
     m.tools={button(label,function()self:push("filter")end,.37),
         button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end,.38),
@@ -334,7 +330,7 @@ function Browser:detail(id)
                 self.host:notice("Seen status is being sent or needs review. Open Sync details → Pending & review.")
                 return
             end
-            self:home()
+            self:rebuild()
         end)
     end
     if d.location=="feed" then addEdits({"new","later","archive"}) end
@@ -348,7 +344,7 @@ function Browser:detail(id)
         end
         add(d.state=="removed" and "Restore on device" or "Queue download",status,function()
             self.files:queue(id)
-            self:push("sync")
+            self:rebuild()
         end)
     end
     if d.location~="feed" then addEdits({"archive","later","new"}) end
@@ -379,10 +375,11 @@ function Browser:buildModel()
         self.sheet_page=page
         m={page=page,pages=pages,rows={},tabs=tools,header={
             button("‹ Back",function()self:onBack()end,.19),
-            button(title,function()self:home()end,.63,true,20),
-            button("List",function()self:home()end)}}
+            button(title,nil,.62,true,20)}}
         if self.readerTags and #self.stack==0 then
             m.header={button(title,nil,.75,true,20),button("Done",function()self:onBack()end,nil,true)}
+        elseif self.mode~="detail" and self.mode~="tags" then
+            m.header[3]=button("List",function()self:home()end)
         end
         local start=viewPage and 0 or (page-1)*self.capacity
         for i=start+1,math.min(#rows,start+self.capacity) do m.rows[#m.rows+1]=rows[i] end
@@ -391,11 +388,10 @@ function Browser:buildModel()
         if self.mode=="tags" then
             m.empty=self.tagQuery and "No matching tags" or "No tags yet"
             m.hint=self.tagQuery and "Tap to clear search" or "Tap to go back"
-            if self.tagQuery then m.emptyTap=function()self:searchTags("")end end
+            if self.tagQuery then m.emptyTap=function()self:clearTagSearch()end end
         end
     end
-    local undo=not self.picks and self.catalog:state("undo")
-    if self.mode=="tags" and undo and (#undo~=1 or undo[1].id~=self.selected or undo[1].field~="tags") then undo=nil end
+    local undo=self.mode~="tags" and not self.picks and self.catalog:state("undo")
     local actions=self.mode=="library" and not self.picks
     local both=actions and undo
     m.footer={button("‹",function()self:onPrevPage()end,both and .13 or .18,true,28),
@@ -406,13 +402,14 @@ function Browser:buildModel()
     if undo then
         m.footer[#m.footer+1]=button("Undo",function()
             if not self.catalog:undo() then self.host:notice("No change to undo") end
-            if self.mode=="tags" then self:rebuild() else self:home() end
+            self:rebuild()
         end,both and .19 or .25,true)
     end
     m.footer[#m.footer+1]=button("›",function()self:onNextPage()end,nil,true,28)
     return m
 end
 function Browser:input(title,initial,callback,kind)
+    if self[1] then self:onCloseDialog() end
     local dialog
     local function close() UI:close(dialog) end
     dialog=require("ui/widget/inputdialog"):new{
@@ -463,7 +460,7 @@ end
 function Browser:views()
     local rows={
         row("Library",limitText(self.catalog),function()self:setView({location="all"})end),
-        row("Ready offline","On this device",function()self:setView({location="all",preset="downloads"})end),
+        row("Downloaded","On this device",function()self:setView({location="all",preset="downloads"})end),
         row("My views","Reopen saved filters and sorts",function()self:push("savedViews")end),
         row("Trip list","Fixed selection for offline reading",function()self:setView({location="all",preset="trip"})end),
     }
@@ -509,7 +506,7 @@ function Browser:filter()
     local v=self.view
     local rows={
         row("Clear filters","Reset this section",function()self:setView({location=v.location,preset=v.preset,scope=v.scope})end),
-        row("Ready offline",v.ready and "On" or "Off",function()v.ready=not v.ready v.page=1 self:home()end),
+        row("Downloaded",v.ready and "On" or "Off",function()v.ready=not v.ready v.page=1 self:home()end),
         row("Tags",v.tag or "Any tag",function()self:push("tags")end),
         row("Type",v.category or "Any type",function()self:push("types")end),
         row("Search in",v.query or "Metadata, article text or notes",function()self:push("searchIn")end),
@@ -551,7 +548,11 @@ function Browser:toggle(d,tag)
     end
     if not remove then tags[#tags+1]=tag end
     if not self.catalog:edit(d.id,"tags",tags) then self.host:notice("Check the pending tag change first.") return end
-    if self.mode=="tags" then self:rebuild() else self:home() end
+    self:rebuild()
+end
+function Browser:clearTagSearch()
+    self:closeTagSearch()
+    self:searchTags("")
 end
 function Browser:searchTags(value)
     local query=Options.tagName(value)
@@ -568,11 +569,12 @@ function Browser:tags(target)
     local rows,selected,tools={},{},{}
     if d then for _,name in ipairs(d.tags) do selected[name]=true end end
     local query=self.tagQuery
-    tools[1]=button(query and "Search · "..query or "Search tags",function()
-        self:input("Search tags",query,function(s)self:searchTags(s)end,"search")
-    end,(query or picker and picker.clear) and .49 or .62,true)
-    if query then tools[2]=button("Clear",function()self:searchTags("")end,.22) end
-    if not query and picker and picker.clear then tools[2]=button("Off",function()picker.choose("")end,.22) end
+    local searching=self[1] or query
+    tools[1]=button(query and not self[1] and "Search · "..query or "Search tags",function()
+        if self[1] then self:onCloseDialog() else self:openTagSearch() end
+    end,(searching or picker and picker.clear) and .49 or .62,true)
+    if searching then tools[2]=button("Clear",function()self:clearTagSearch()end,.22)
+    elseif picker and picker.clear then tools[2]=button("Off",function()picker.choose("")end,.22) end
     if target then
         tools[#tools+1]=button("New tag",function()
             self:input("Add tag",query,function(s)
@@ -608,7 +610,7 @@ function Browser:tags(target)
             end)
         end
     end
-    return d and ("Edit tags · "..#d.tags) or picker and picker.title or "Filter by tag",rows,page,pages,tools
+    return d and "Edit tags" or picker and picker.title or "Filter by tag",rows,page,pages,tools
 end
 function Browser:note(d)
     self:input("Document note",d.notes,function(value)

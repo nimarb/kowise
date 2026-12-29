@@ -63,7 +63,7 @@ function Kowise:menuItems()
     local items={}
     if self.managed then
         local d=self.catalog:detail(self.managed.id)
-        items[#items+1]={text="Edit tags ("..#d.tags..")",callback=function()self:onKowiseTags()end}
+        items[#items+1]={text="Edit tags",callback=function()self:onKowiseTags()end}
         if not self:isFinished() then
             items[#items+1]={text=markRead,callback=function()self:onKowiseFinish()end}
         end

@@ -27,8 +27,47 @@ function Panel:configure()
     end
 end
 
+-- InputContainer routes keyboard and touch events to its first child.
+function Panel:closeTagSearch()
+    local field=self[1]
+    if not field then return end
+    self[1]=nil
+    self.is_always_active=false
+    field:onCloseKeyboard()
+    field:onCloseWidget()
+end
+
+function Panel:onCloseDialog()
+    self:closeTagSearch()
+    self:rebuild()
+end
+Panel.onKeyboardClosed=Panel.onCloseDialog
+
+function Panel:openTagSearch()
+    local inset=scale(6)
+    local field=require("ui/widget/inputtext"):new{
+        parent=self,text=self.tagQuery or "",hint="Type to filter tags",
+        width=self.dimen.w-2*(scale(16)+inset+1),height=scale(32),
+        margin=0,padding=inset,bordersize=1,face=Font:getFace("cfont",18),scroll=true,
+    }
+    self[1]=field
+    -- Keep receiving taps and hardware keystrokes while the keyboard is on top.
+    self.is_always_active=true
+    field.edit_callback=function()self:searchTags(field:getText())end
+    field.enter_callback=function()if self[1]==field then self:onCloseDialog() end end
+    field:onShowKeyboard()
+    self.sheet_page=1
+    self:rebuild()
+end
+
+function Panel:onKeyboardHeightChanged()
+    self:rebuild()
+end
+
 function Panel:rebuild()
-    local h=self.dimen.h
+    if self.mode~="tags" then self:closeTagSearch() end
+    local field=self[1]
+    self.contentH=self.dimen.h-(field and field:getKeyboardDimen().h or 0)
     local library=self.mode=="library"
     local font=self.large and 1.18 or 1
     self.factor=font
@@ -38,8 +77,9 @@ function Panel:rebuild()
     if library and self.picks then self.stats,self.tools=0,0 end
     self.resumeH=self.resumeDoc and scale(48) or 0
     self.start=self.head+(library and self.tabs+self.tools+self.stats+self.resumeH or self.mode=="tags" and self.tabs or 0)
+    if field then self.start=self.start+field:getSize().h+scale(12) end
     self.transferH=(self.host.transfer or self.host.transferResult) and scale(41) or 0
-    local usable=h-self.start-self.foot-self.transferH
+    local usable=self.contentH-self.start-self.foot-self.transferH
     local height=library and (self.compact and 78 or 114) or 69
     self.capacity=math.max(1,floor(usable/scale(height*font)))
     self.rowh=floor(usable/self.capacity)
@@ -51,18 +91,22 @@ function Panel:updateTransfer(layout)
     if self.closed then return end
     if layout then self:rebuild() return end
     local d=self.dimen
-    UIManager:setDirty(self,"ui",Geom:new{x=0,y=d.h-self.foot-self.transferH,w=d.w,h=self.transferH})
+    UIManager:setDirty(self,"ui",Geom:new{x=0,y=self.contentH-self.foot-self.transferH,w=d.w,h=self.transferH})
 end
 
 function Panel:onScreenResize()
+    local searching=self[1]~=nil
+    self:closeTagSearch()
     self:configure()
-    self:rebuild()
+    if searching then self:openTagSearch() else self:rebuild() end
 end
 function Panel:onShow()
     self.shown=true
     UIManager:setDirty(self,"flashui")
 end
 function Panel:onCloseWidget()
+    if self[1] then self[1]:onCloseKeyboard() end
+    self[1]=nil
     self.closed=true
     if self.host.browser==self then self.host.browser=nil end
     UIManager:setDirty(nil,"flashui")
@@ -176,7 +220,7 @@ local function drawCover(bb,file,x,y,w,h)
 end
 
 function Panel:paintTo(bb,x,y)
-    local w,h=self.dimen.w,self.dimen.h
+    local w,h=self.dimen.w,self.contentH
     local m=self.model
     local pad=scale(16)
     local thin=math.max(1,scale(0.65))
@@ -191,7 +235,7 @@ function Panel:paintTo(bb,x,y)
     local function bar(buttons,top,height,points)
         local at=x
         for i,b in ipairs(buttons) do
-            local width=i==#buttons and x+w-at or floor(w*(b.width or 1/#buttons))
+            local width=b.width and floor(w*b.width) or i==#buttons and x+w-at or floor(w/#buttons)
             label(bb,at+thin,top,width-2*thin,height,b.text,b.font or points,b.active or b.bold,"center")
             if b.active then bb:paintRect(at+pad,top+height-scale(4),width-2*pad,scale(4),BB.COLOR_BLACK) end
             hit(at,top,width,height,b.tap,b.hold)
@@ -205,6 +249,7 @@ function Panel:paintTo(bb,x,y)
         bar(m.tabs,y+self.head,self.tabs,18)
         line(y+self.head+self.tabs)
         local top=y+self.head+self.tabs
+        if self[1] then self[1]:paintTo(bb,x+pad,top+scale(6)) end
         if m.stats then
             bar(m.tools,top,self.tools,16)
             top=top+self.tools

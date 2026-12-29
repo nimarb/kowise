@@ -41,6 +41,21 @@ end
 package.loaded["ui/widget/textwidget"]=text
 package.loaded["ui/widget/textboxwidget"]=text
 package.loaded["ui/widget/imagewidget"]={}
+package.loaded["ui/widget/inputtext"]={new=function(_,o)
+    function o:getText()return self.text end
+    function o:getKeyboardDimen()return {h=240} end
+    function o:onShowKeyboard()end
+    function o:handleEvent()end
+    function o:onCloseKeyboard()end
+    function o:onCloseWidget()end
+    return text:new(o)
+end}
+function D.type(w,value)
+    local field=assert(w[1])
+    field.text=value
+    field.edit_callback()
+    D.paint(w)
+end
 function D.paint(w)
     D.items={}
     w:paintTo({paintRect=function()end},0,0)
