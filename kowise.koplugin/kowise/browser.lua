@@ -21,11 +21,14 @@ end
 local function button(text,tap,width,bold,font)
     return {text=text,tap=tap,width=width,bold=bold,font=font}
 end
+local function rightButton(text,tap,bold,font)
+    return {text=text,tap=tap,bold=bold,font=font,right=true}
+end
 local function row(title,sub,tap,hold)
     return {title=title,sub=sub,tap=tap,hold=hold}
 end
 local function checkbox(enabled,title,sub,tap)
-    return {title=(enabled and "☑ " or "☐ ")..title,sub=sub,tap=tap,checkbox=true}
+    return {title=title,sub=sub,tap=tap,checked=enabled==true}
 end
 local function pct(d)
     if d.fraction and d.fraction>0 then return math.floor(d.fraction*100+0.5).."%" end
@@ -198,7 +201,7 @@ function Browser:library()
         button("KOWise",function()self:push("settings")end,.40,true,24),
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
             width=.19,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
-        button("×",function()self:onBack()end,nil,false,27)}
+        rightButton("×",function()self:onBack()end,false,27)}
     for _,loc in ipairs(Options.tabs[layout]) do
         local b=button(locations[loc],function()
             -- Restore the visible article even if the transfer bar changed page size.
@@ -214,7 +217,7 @@ function Browser:library()
     m.more=batch.more
     local loaded=batch.number and batch.number>1 and ("Batch "..batch.number) or (page.count..(page.count==1 and " article" or " articles"))
     m.stats={button(loaded,function()self:push("actions")end),
-        button(page.offline.." offline",function()
+        button(page.offline.." downloaded",function()
             if v.preset=="downloads" then self:push("storage") return end
             v.ready=not v.ready v.page=1 self:home()
         end),
@@ -229,12 +232,12 @@ function Browser:library()
     local label=v.query or (v.tag and "#"..v.tag) or v.category
         or presets[v.preset] or (v.ready and "Downloaded") or "Filter"
     local ascending=Selection.ascending(v)
-    m.tools={button(label,function()self:push("filter")end,.37),
-        button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end,.38),
+    m.tools={button(label,function()self:push("filter")end),
+        button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end),
         button(v.within=="notes" and "Notes" or v.within=="text" and "Text" or "Search",function()self:search()end)}
     if self.picks then
         m.header={button("Cancel",function()self.picks=nil self:home()end,.25),
-            button(#self.picks.." selected",function()Actions.reviewSelection(self)end,.48,true),
+            button(#self.picks.." selected",function()Actions.reviewSelection(self)end,.50,true),
             button("Review",function()Actions.reviewSelection(self)end,nil,true)}
         m.tabs={button("Select page",function()Actions.pickPage(self,page.rows)end),
             button("Clear selection",function()self.picks={} self:rebuild()end)}
@@ -254,7 +257,7 @@ function Browser:library()
             tap=function()self:tapArticle(d)end,more=function()self:push("detail",d.id)end}
         if self.picks then
             local r=m.rows[#m.rows]
-            r.title=(Actions.isPicked(self,d.id) and "☑ " or "☐ ")..r.title
+            r.checked=Actions.isPicked(self,d.id)~=nil
             r.tap=function()Actions.pick(self,d)end
             r.more=r.tap
         end
@@ -379,8 +382,7 @@ function Browser:buildModel()
         m=self:library()
     else
         local title,rows,viewPage,viewPages,tools=(self[self.mode] or Actions[self.mode])(self,self.selected)
-        local inSettings=self:inSettings()
-        if inSettings and self.mode~="settings" then title="Settings → "..title end
+        if self.mode~="settings" and self:inSettings() then title="Settings → "..title end
         local pages=viewPages or math.max(1,math.ceil(#rows/self.capacity))
         local page=viewPage or math.min(self.sheet_page,pages)
         self.sheet_page=page
@@ -388,11 +390,10 @@ function Browser:buildModel()
             button("‹ Back",function()self:onBack()end,.19),
             button(title,nil,.62,true,20)}}
         if self.readerTags and #self.stack==0 then
-            m.header={button(title,nil,.75,true,20),button("Done",function()self:onBack()end,nil,true)}
-        elseif inSettings then
-            m.header[3]=button("×",function()self:home()end,nil,false,27)
-        elseif self.mode~="detail" and self.mode~="tags" then
-            m.header[3]=button("List",function()self:home()end)
+            m.header[1]=button(nil,nil,.19)
+            m.header[3]=rightButton("Done",function()self:onBack()end,true)
+        elseif #self.stack>1 then
+            m.header[3]=rightButton("×",function()self:home()end,false,27)
         end
         local start=viewPage and 0 or (page-1)*self.capacity
         for i=start+1,math.min(#rows,start+self.capacity) do m.rows[#m.rows+1]=rows[i] end
@@ -406,19 +407,18 @@ function Browser:buildModel()
     end
     local undo=self.mode~="tags" and not self.picks and self.catalog:state("undo")
     local actions=self.mode=="library" and not self.picks
-    local both=actions and undo
-    m.footer={button("‹",function()self:onPrevPage()end,both and .13 or .18,true,28),
-        button("Page "..m.page.." / "..m.pages..(m.more and "+" or ""),function()self:jump()end,both and .32 or (actions or undo) and .39 or .64)}
-    if actions then
-        m.footer[#m.footer+1]=button("Actions",function()self:push("actions")end,both and .23 or .25,true)
-    end
+    -- Keep the page number centered even when either action is absent.
+    local page=button("Page "..m.page.." / "..m.pages..(m.more and "+" or ""),function()self:jump()end,.25)
+    m.footer={button("‹",function()self:onPrevPage()end,.125,true,28),
+        button(nil,nil,.25),page,button(nil,nil,.25),
+        rightButton("›",function()self:onNextPage()end,true,28)}
+    if actions then m.footer[2]=button("Actions",function()self:push("actions")end,.25,true) end
     if undo then
-        m.footer[#m.footer+1]=button("Undo",function()
+        m.footer[4]=button("Undo",function()
             if not self.catalog:undo() then self.host:notice("No change to undo") end
             self:rebuild()
-        end,both and .19 or .25,true)
+        end,.25,true)
     end
-    m.footer[#m.footer+1]=button("›",function()self:onNextPage()end,nil,true,28)
     return m
 end
 function Browser:input(title,initial,callback,kind)
@@ -582,9 +582,10 @@ function Browser:tags(target)
     local searching=self[1] or query
     tools[1]=button(query and not self[1] and "Search: "..query or "Search tags",function()
         if self[1] then self:onCloseDialog() else self:openTagSearch() end
-    end,(searching or picker and picker.clear) and .49 or .62,true)
-    if searching then tools[2]=button("Clear",function()self:clearTagSearch()end,.22)
-    elseif picker and picker.clear then tools[2]=button("Off",function()picker.choose("")end,.22) end
+    end,nil,true)
+    if searching then tools[2]=button("Clear",function()self:clearTagSearch()end)
+    elseif picker and picker.clear then tools[2]=button("Off",function()picker.choose("")end)
+    else tools[2]=button(nil) end
     if target then
         tools[#tools+1]=button("New tag",function()
             self:input("Add tag",query,function(s)

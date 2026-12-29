@@ -73,7 +73,10 @@ function D.type(w,value)
 end
 function D.paint(w)
     D.items={}
-    w:paintTo({paintRect=function()end},0,0)
+    D.lines={}
+    w:paintTo({paintRect=function(_,x,y,width,height,color)
+        if width==D.w and color~="white" then D.lines[#D.lines+1]=y end
+    end},0,0)
 end
 function D.find(label)
     for _,row in ipairs(D.items) do
@@ -86,5 +89,19 @@ function D.tap(w,label,action)
     local pos=require("ui/geometry"):new{x=box.x+box.w/2,y=box.y+box.h/2,w=0,h=0}
     assert(w:onGesture({ges=action or "tap",pos=pos}))
     D.paint(w)
+end
+function D.checked(label)
+    local title=D.find(label)
+    for _,box in ipairs(D.items) do
+        if box.baseline==title.baseline and (box.text=="☑" or box.text=="☐") then
+            assert(box.x+box.w<=title.x)
+            return box.text=="☑"
+        end
+    end
+    error("missing checkbox for "..label)
+end
+function D.tapCheckbox(w,label,checked)
+    assert(D.checked(label)==checked,label)
+    D.tap(w,label)
 end
 return D

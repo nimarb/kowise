@@ -141,7 +141,7 @@ end
 function Panel:onTap(_,g) return self:touch(g.pos,false) end
 function Panel:onHold(_,g) return self:touch(g.pos,true) end
 
-local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,header)
+local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,line)
     local value=tostring(text or ""):gsub("[\r\n\t]+"," ")
     local widget=Text:new{text=value,face=Font:getFace("cfont",point),
         padding=0,bold=bold or false,max_width=w}
@@ -154,11 +154,11 @@ local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,header)
     local dim=widget:getSize()
     local dx=align=="center" and (w-dim.w)/2 or 0
     local top=floor(y+(h-dim.h)/2)
-    if header then
-        -- Use Menu or Back as the baseline for the other header labels.
+    if line then
+        -- The first label sets the baseline for the rest of the line.
         local ascent=widget:getBaseline()
-        header.baseline=header.baseline or top+ascent
-        top=header.baseline-ascent
+        line.baseline=line.baseline or top+ascent
+        top=line.baseline-ascent
     end
     widget:paintTo(bb,floor(x+dx),top)
     widget:free()
@@ -224,6 +224,16 @@ local function drawCover(bb,file,x,y,w,h)
     image:free()
 end
 
+-- Reserve leading columns once per page, including rows with no image or checkbox.
+local function rowColumns(rows,w,rh,compact,factor)
+    local checkWidth,coverWidth=0,0
+    for _,r in ipairs(rows) do
+        if r.checked~=nil then checkWidth=scale(26*factor) end
+        if r.cover and not compact then coverWidth=floor(math.min(w*0.13,rh*0.6)) end
+    end
+    return checkWidth,coverWidth
+end
+
 function Panel:paintTo(bb,x,y)
     local w,h=self.dimen.w,self.contentH
     local m=self.model
@@ -241,20 +251,26 @@ function Panel:paintTo(bb,x,y)
     end
     local function bar(buttons,top,height,points)
         local at=x
+        local fraction=0
         local header=buttons==m.header and {}
         for i,b in ipairs(buttons) do
-            local width=b.width and floor(w*b.width) or i==#buttons and x+w-at or floor(w/#buttons)
+            -- Round column boundaries so adjacent cells share the same pixel.
+            fraction=fraction+(b.width or 1/#buttons)
+            if i==#buttons and not b.width then fraction=1 end
+            local width=x+floor(w*fraction+0.5)-at
             -- Align the icons without shrinking their tap targets.
             local left,span=at,width
-            if i==#buttons and (buttons==m.footer or (header and b.text=="×")) then
+            if b.right then
                 left,span=x+w-side,side
             elseif buttons==m.footer and i==1 then
                 span=side
             end
-            label(bb,left+thin,top,span-2*thin,height,b.text,b.font or points,b.active or b.bold,
-                "center",nil,b.text~="×" and header)
-            if b.active then bb:paintRect(at+pad,top+height-scale(4),width-2*pad,scale(4),BB.COLOR_BLACK) end
-            hit(at,top,width,height,b.tap,b.hold)
+            if b.text then
+                label(bb,left+thin,top,span-2*thin,height,b.text,b.font or points,b.active or b.bold,
+                    "center",nil,b.text~="×" and header)
+                if b.active then bb:paintRect(at+pad,top+height-scale(4),width-2*pad,scale(4),BB.COLOR_BLACK) end
+                hit(at,top,width,height,b.tap,b.hold)
+            end
             at=at+width
         end
     end
@@ -285,24 +301,29 @@ function Panel:paintTo(bb,x,y)
         label(bb,x+pad,middle,w-2*pad,scale(40),m.hint or "Back to library",16,false,"center")
         hit(x,y+self.start,w,h-self.start-self.foot-self.transferH,m.emptyTap)
     end
+    local f=self.factor
+    local checkWidth,cw=rowColumns(m.rows,w,self.rowh,self.compact,f)
+    local coverLeft=x+pad+checkWidth
+    local left=coverLeft+(cw>0 and cw+pad or 0)
+    local width=w-(left-x)-side
     for i,r in ipairs(m.rows) do
         local top=y+self.start+(i-1)*self.rowh
         local rh=self.rowh
-        local left=x+pad
-        if r.cover and not self.compact then
-            local cw=math.min(floor(w*0.13),floor(rh*0.6))
+        if cw>0 and r.cover then
             local ch=floor(cw*1.22)
-            if pcall(drawCover,bb,r.cover,left,top+floor((rh-ch)/2),cw,ch) then left=left+cw+pad end
+            pcall(drawCover,bb,r.cover,coverLeft,top+floor((rh-ch)/2),cw,ch)
         end
-        local width=w-(left-x)-side
-        local f=self.factor
+        local titleLine=r.checked~=nil and {}
         local room=r.article and not self.compact
         local meta=scale((room and 21 or 24)*f)
         local inset=scale(room and 4 or 5)
         local rest=r.sub and (room and 2 or 1)*meta or 0
         local available=rh-rest-2*inset
         local titleBottom=label(bb,left,top+inset,width,available,r.title,
-            floor((room and 21 or 18)*f),true,nil,room and floor(18*f))
+            floor((room and 21 or 18)*f),true,nil,room and floor(18*f),titleLine)
+        if titleLine then
+            label(bb,x+pad,top,checkWidth,rh,r.checked and "☑" or "☐",floor(18*f),true,nil,nil,titleLine)
+        end
         -- Center the article as a block, using only the lines the title needed.
         local subTop=r.article and titleBottom or top+rh-rest-inset
         if r.sub then label(bb,left,subTop,width,meta,r.sub,floor(15*f)) end
@@ -310,25 +331,27 @@ function Panel:paintTo(bb,x,y)
         if room then
             label(bb,left,lastLine,width,meta,r.tags,floor(14*f),true)
         end
-        if not r.checkbox then
-            label(bb,x+w-side,top,side,rh-(r.percent and meta or 0),r.article and "•••" or "›",18,true,"center")
+        if r.checked==nil then
+            label(bb,x+w-side,top,side,rh,r.article and "•••" or "›",18,true,"center")
         end
         if r.percent then
-            label(bb,x+w-side,lastLine,side,meta,r.percent,13,false,"center")
+            local progressTop=self.compact and top+rh-meta-inset or lastLine
+            label(bb,x+w-side,progressTop,side,meta,r.percent,13,false,"center")
         end
         if r.more then
             hit(x+w-side,top,side,rh,r.more,r.more)
             hit(x,top,w-side,rh,r.tap,r.more)
         else hit(x,top,w,rh,r.tap,r.hold) end
-        line(top+rh)
+        -- A full page already ends at the footer or transfer bar.
+        if i<self.capacity then line(top+rh) end
     end
     local state=self.host.transfer or self.host.transferResult
     if state and self.transferH>0 then
         local top=y+h-self.foot-self.transferH
-        local control=scale(96)
+        local control=math.max(side,scale(96))
         track(bb,x,top,w,state)
         label(bb,x+pad,top+heavy,w-control-2*pad,self.transferH-heavy,state.text,15,true)
-        label(bb,x+w-control,top+heavy,control,self.transferH-heavy,state.cleanup and "Review" or state.resumable and "Resume" or state.finished and "Dismiss" or "Pause",16,true,"center")
+        label(bb,x+w-side,top+heavy,side,self.transferH-heavy,state.cleanup and "Review" or state.resumable and "Resume" or state.finished and "Dismiss" or "Pause",15,true,"center")
         hit(x+w-control,top,control,self.transferH,function()
             if state.cleanup then self:push("storage")
             elseif state.resumable then self.host:resumeTransfer()
