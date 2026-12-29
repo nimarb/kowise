@@ -429,9 +429,7 @@ function Kowise:saveLink(url)
     Transfer.saveLink(self,url)
 end
 
-function Kowise:start(browser,kind,ids)
-    Transfer.startOperation(self,browser,kind,ids)
-end
+Kowise.start=Transfer.startOperation
 
 function Kowise:resumeTransfer()
     self:connect()

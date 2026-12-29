@@ -1,6 +1,7 @@
 -- Shared settings metadata for the catalog, menus and transfer policy.
 local Options={}
 Options.layouts={triage="Triage",classic="Classic",shortlist="Shortlist"}
+Options.feedModes={triage="Triage",read="Read"}
 Options.scopes={trip="Trip list",active="Active library",library="Active + Archive",shortlist="Shortlist only",manual="Manual"}
 Options.sorts={saved="Saved",moved="Moved",published="Published",opened="Opened",
     length="Length",title="Title",author="Author",category="Type",progress="Progress"}

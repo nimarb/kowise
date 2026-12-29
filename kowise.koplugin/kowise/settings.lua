@@ -35,6 +35,7 @@ function Settings:apply(data)
     end
     local lib=self.library
     if not Options.layouts[lib.layout] then lib.layout="triage" end
+    if not Options.feedModes[lib.feed_mode] then lib.feed_mode="triage" end
     if not Options.scopes[self.downloads.selection] then self.downloads.selection="active" end
     lib.index_article_text=lib.index_article_text==true
     self.source=Sources.fromList(lib.locations)

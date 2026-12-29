@@ -96,7 +96,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
                 if s:match("%S") then self.host:setToken(s:match("^%s*(.-)%s*$"),self) end
             end,"password")
         end)
-        section("Library","Previews, sources and layout","librarySettings")
+        section("Library","Previews, sources, layout and Feed mode","librarySettings")
         section("Downloads","Selection, storage and images","downloadSettings")
         section("Reading","Formatting, size, gestures and auto-archive","readingSettings")
         section("Sync","Offline mode, uploads and position","syncSettings")
@@ -115,7 +115,24 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         end
         rows[#rows+1]=row("Library layout",Options.layouts[c.config.library.layout],
             function()self:push("layout")end)
+        rows[#rows+1]=row("Feed mode",Options.feedModes[c.config.library.feed_mode],
+            function()self:push("feedMode")end)
         return "Library",rows
+    end
+    function Browser:feedMode()
+        local function choice(mode,hint)
+            return row(Options.feedModes[mode],hint,function()
+                if self.catalog.config.library.feed_mode~=mode then
+                    if self.host.transfer then self.host:pauseTransfer() end
+                    self.catalog.config:set("library","feed_mode",mode)
+                end
+                self:onBack()
+            end)
+        end
+        return "Feed mode",{
+            choice("triage","Tap for actions · download manually"),
+            choice("read","Tap to download and open · sync Feed previews"),
+        }
     end
     function Browser:downloadSettings()
         local c=self.catalog
