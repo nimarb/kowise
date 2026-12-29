@@ -1,6 +1,7 @@
 -- Shared settings metadata for the catalog, menus and transfer policy.
 local Options={}
-Options.layouts={triage="Triage",classic="Classic",shortlist="Shortlist"}
+Options.locations={new="Inbox",later="Later",archive="Archive",all="All",feed="Feed",shortlist="Shortlist"}
+Options.maxTabs=5
 Options.tabs={
     triage={"new","feed","later","archive","all"},
     classic={"later","feed","archive","all"},

@@ -9,9 +9,20 @@ local Browser=Panel:extend{}
 local Options=require("kowise/options")
 local Settings=require("kowise/settings")
 local sorts=Options.sorts
-local presets={downloads="Downloaded",shortlist="Shortlist",continue="In progress",pending="Changes",
-    quick="Quick reads",long="Long reads",recent="Recent",pinned="Pinned",notebook="Notebook"}
-local locations={new="Inbox",later="Later",archive="Archive",all="All",feed="Feed",shortlist="Shortlist"}
+local locations=Options.locations
+local filters={
+    {"downloads","Downloaded","Copies available offline","moved"},
+    {"shortlist","Shortlist","Tagged shortlist in Inbox or Later","saved"},
+    {"continue","In progress","Partly read articles","opened"},
+    {"quick","Quick reads","Under 10 minutes","length"},
+    {"recent","Recent","Saved this week","saved"},
+    {"long","Long reads","Over 30 minutes","saved"},
+    {"pinned","Pinned","Pinned for offline reading","saved"},
+    {"notebook","Notebook","Articles with highlights","opened"},
+    {"pending","Changes","Moves, tags and notes","moved"},
+}
+local presets={}
+for _,item in ipairs(filters) do presets[item[1]]=item[2] end
 
 local function sourceText(key)
     if not key then return "All locations" end
@@ -35,17 +46,10 @@ local function pct(d)
 end
 function Browser:init()
     self:configure()
-    local view=self.catalog:state("view")
-    if not view then
-        local first=Options.tabs[self.catalog.config.library.layout][1]
-        local selected=Sources.selected(self.catalog.config.source)
-        view={location=selected[first] and first or self.catalog.config.source=="feed" and "feed" or "all"}
-    end
-    self:applyOrder(view)
+    self:restoreTab(self.catalog:state("view"))
     self.mode=self.readerTags and "tags" or "library"
     self.selected=self.readerTags
     self.stack={}
-    self.tabAnchors={}
     self.sheet_page=1
     self.compact=self.catalog.config.reading.compact
     self.large=self.catalog.config.reading.large_text
@@ -124,7 +128,11 @@ end
 function Browser:applyOrder(view)
     local saved=self.catalog.config.library.sort_orders
     view.sort=view.sort or ((view.category or view.tag or view.location=="feed") and "saved" or "moved")
+    local tab=self:currentTab(view)
+    view.tab=tab and tab.name
+    view.tabAnchors=self.tabAnchors
     local pref=saved[self:key(view)]
+    if self:matchesTab(view,tab) and tab.sort then pref=tab end
     if type(pref)=="table" and sorts[pref.sort] then view.sort,view.reverse=pref.sort,pref.reverse==true end
     self.view=view
 end
@@ -196,32 +204,21 @@ function Browser:library()
     v.anchor=nil
     local m={page=page.page,pages=page.pages,rows={},tabs={}}
     local libraryStatus=self.catalog:status()
-    local layout=self.catalog.config.library.layout
-    m.header={button("Menu",function()self:push("settings")end,.30),
+    m.header={button("Menu",function()self:push("actions")end,.30),
         button("KOWise",function()self:push("settings")end,.40,true,24),
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
             width=.19,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
         rightButton("×",function()self:onBack()end,false,27)}
-    for _,loc in ipairs(Options.tabs[layout]) do
-        local b=button(locations[loc],function()
-            -- Restore the visible article even if the transfer bar changed page size.
-            local first=self.model.rows[1]
-            self.tabAnchors[v.location or "all"]=first and first.id
-            self:setView({location=loc,anchor=self.tabAnchors[loc],category=v.category,tag=v.tag,query=v.query,ready=v.ready,within=v.within,
-                scope=v.scope,preset=v.preset,sort=v.preset and v.sort,reverse=v.preset and v.reverse})
-        end)
-        b.active=loc==v.location
-        m.tabs[#m.tabs+1]=b
+    for i,tab in ipairs(self.catalog.config.library.tabs) do
+        local b=button(tab.name,function()self:selectTab(tab)end)
+        b.hold=function()self:push("editTab",i)end
+        b.active=tab.name==v.tab
+        if b.active and self:matchesTab(v,tab) then
+            -- Temporary results must not replace the tab's reading position.
+            self.tabAnchors[tab.name]=page.rows[1] and page.rows[1].id
+        end
+        m.tabs[i]=b
     end
-    local batch=self:batchState()
-    m.more=batch.more
-    local loaded=batch.number and batch.number>1 and ("Batch "..batch.number) or (page.count..(page.count==1 and " article" or " articles"))
-    m.stats={button(loaded,function()self:push("actions")end),
-        button(page.offline.." downloaded",function()
-            if v.preset=="downloads" then self:push("storage") return end
-            v.ready=not v.ready v.page=1 self:home()
-        end),
-        button(libraryStatus.pending.." pending",function()self:push("activity")end)}
     local resume=self.resumeDoc
     if resume then
         local progress=pct(resume)
@@ -230,7 +227,9 @@ function Browser:library()
             function()self:open(resume.id)end,nil,true)}
     end
     local label=v.query or (v.tag and "#"..v.tag) or v.category
-        or presets[v.preset] or (v.ready and "Downloaded") or "Filter"
+        or presets[v.preset] or (v.ready and "Downloaded")
+    if not label and not v.tab then label=locations[v.location] end
+    if not label or label==v.tab then label="Filter" end
     local ascending=Selection.ascending(v)
     m.tools={button(label,function()self:push("filter")end),
         button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end),
@@ -241,7 +240,11 @@ function Browser:library()
             button("Review",function()Actions.reviewSelection(self)end,nil,true)}
         m.tabs={button("Select page",function()Actions.pickPage(self,page.rows)end),
             button("Clear selection",function()self.picks={} self:rebuild()end)}
-        m.stats,m.tools=nil,nil
+        m.tools=nil
+    else
+        m.more=self:batchState().more
+        m.summary=("%d %s / %d DL'd / %d pending"):format(
+            page.count,page.count==1 and "article" or "articles",page.offline,libraryStatus.pending)
     end
     for _,d in ipairs(page.rows) do
         local minutes=d.minutes and d.minutes.." min" or d.category or "Item"
@@ -405,20 +408,23 @@ function Browser:buildModel()
             if self.tagQuery then m.emptyTap=function()self:clearTagSearch()end end
         end
     end
-    local undo=self.mode~="tags" and not self.picks and self.catalog:state("undo")
-    local actions=self.mode=="library" and not self.picks
-    -- Keep the page number centered even when either action is absent.
-    local page=button("Page "..m.page.." / "..m.pages..(m.more and "+" or ""),function()self:jump()end,.25)
-    m.footer={button("‹",function()self:onPrevPage()end,.125,true,28),
-        button(nil,nil,.25),page,button(nil,nil,.25),
-        rightButton("›",function()self:onNextPage()end,true,28)}
-    if actions then m.footer[2]=button("Actions",function()self:push("actions")end,.25,true) end
-    if undo then
-        m.footer[4]=button("Undo",function()
+    local previous=button("‹",function()self:onPrevPage()end,.125,true,28)
+    local following=rightButton("›",function()self:onNextPage()end,true,28)
+    local text="Page "..m.page.." / "..m.pages..(m.more and "+" or "")
+    if m.summary then text=text.." ("..m.summary..")" end
+    local function jump()self:jump()end
+    if self.mode=="library" then
+        m.footer={previous,button(text,jump,.75,nil,15),following}
+        return m
+    end
+    local undo=button(nil,nil,.25)
+    if self.mode~="tags" and not self.picks and self.catalog:state("undo") then
+        undo=button("Undo",function()
             if not self.catalog:undo() then self.host:notice("No change to undo") end
             self:rebuild()
         end,.25,true)
     end
+    m.footer={previous,button(nil,nil,.25),button(text,jump,.25),undo,following}
     return m
 end
 function Browser:input(title,initial,callback,kind)
@@ -473,7 +479,7 @@ end
 function Browser:sort()
     local v=self.view
     local function change(name,reverse)
-        self.catalog.config:saveEntry("sort_orders",self:key(v),{sort=name,reverse=reverse})
+        self:saveTabOrder(v,name,reverse)
         v.sort,v.reverse,v.page=name,reverse,1
         self:home()
     end
@@ -498,7 +504,7 @@ function Browser:filter()
         self:setView(v)
     end
     local rows={
-        row("Clear filters","Reset this section",function()self:setView({location=v.location})end),
+        row("Clear filters","Reset this section",function()self:setView({location=v.location,tab=v.tab})end),
         row("Downloaded",downloaded and "On" or "Off",function()
             if v.preset=="downloads" then return apply(nil,false) end
             apply(v.preset,not downloaded)
@@ -506,6 +512,7 @@ function Browser:filter()
         row("Tags",v.tag or "Any tag",function()self:push("tags")end),
         row("Type",v.category or "Any type",function()self:push("types")end),
         row("Search in",v.query or "Metadata, article text or notes",function()self:push("searchIn")end),
+        row("Pin to tabs","Save these filters, search and sort as a tab",function()self:pinTab()end),
     }
     local function preset(key,description,sort)
         local active=v.preset==key
@@ -518,21 +525,10 @@ function Browser:filter()
             apply(key,downloaded)
         end)
     end
-    preset("shortlist","Tagged shortlist in Inbox or Later","saved")
-    preset("continue","Partly read articles","opened")
-    preset("quick","Under 10 minutes","length")
-    preset("recent","Saved this week","saved")
-    preset("long","Over 30 minutes","saved")
-    preset("pinned","Pinned for offline reading","saved")
-    preset("notebook","Articles with highlights","opened")
-    preset("pending","Moves, tags and notes","moved")
-    local layout=self.catalog.config.library.layout
-    if layout~="triage" then
-        rows[#rows+1]=row("Inbox","All Inbox items",function()self:setView({location="new"})end)
+    for _,item in ipairs(filters) do
+        if item[1]~="downloads" then preset(item[1],item[3],item[4]) end
     end
-    if layout~="shortlist" then
-        rows[#rows+1]=row("Shortlist location","Reader’s separate Shortlist tab",function()self:setView({location="shortlist"})end)
-    end
+    self:hiddenLocations(rows)
     rows[#rows+1]=row("My views","Reopen saved filters and sorts",function()self:push("savedViews")end)
     rows[#rows+1]=row("Save this view","Remember filters and sort locally",function()self:saveView()end)
     rows[#rows+1]=row("List actions","Load next, download in order, or select articles",function()self:push("actions")end)
@@ -682,7 +678,7 @@ function Browser:saveView()
     end)
 end
 
-function Browser:savedViews()
+function Browser:savedViews(choose)
     local all=self.catalog.config.library.saved_views
     local rows,names={},{}
     for name,v in pairs(all) do
@@ -691,16 +687,28 @@ function Browser:savedViews()
     table.sort(names)
     for _,name in ipairs(names) do
         local v=Settings.view(all[name])
-        rows[#rows+1]=row(name,(locations[v.location] or "All")..", "..(sorts[v.sort] or "Moved")..". Hold to forget",
-            function()self.view=v self:home()end,
-            function()
-                self.host:confirm("Forget this view? Articles stay on the device.",function()
-                    self.catalog.config:saveEntry("saved_views",name,nil)
-                    self:rebuild()
-                end)
+        local detail=(locations[v.location] or "All")..", "..(sorts[v.sort] or "Moved")
+        local function forget()
+            self.host:confirm("Forget this view? Articles stay on the device.",function()
+                self.catalog.config:saveEntry("saved_views",name,nil)
+                self:rebuild()
             end)
+        end
+        if choose then
+            rows[#rows+1]=row(name,detail,function()choose(name,v)end)
+        else
+            rows[#rows+1]=row(name,detail..". Hold to forget",function()
+                local tab=self:currentTab(v)
+                v.tab=tab and tab.name
+                v.tabAnchors=self.tabAnchors
+                self.view=v
+                self:home()
+            end,forget)
+        end
     end
-    rows[#rows+1]=row("Save this view","Remember current filters and sort",function()self:saveView()end)
+    if not choose then
+        rows[#rows+1]=row("Save this view","Remember current filters and sort",function()self:saveView()end)
+    end
     return "My views",rows
 end
 
@@ -718,6 +726,7 @@ function Browser:searchIn()
     return "Search in",rows
 end
 
+require("kowise/tabs")(Browser,row,filters,presets)
 require("kowise/preferences")(Browser,row,checkbox,locations,sourceText,Options.scopes)
 require("kowise/syncmenu")(Browser,row,Options.scopes)
 return Browser

@@ -211,6 +211,7 @@ test("Feed taps offer downloads by default and Read downloads and opens once",fu
     display.find("Download now")
     display.tap(w,"‹ Back")
     display.tap(w,"Menu")
+    display.tap(w,"Settings")
     display.tap(w,"Library")
     display.tap(w,"Feed mode")
     display.tap(w,"Read")

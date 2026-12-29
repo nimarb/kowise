@@ -183,3 +183,29 @@ test("oversized settings fail closed and saves leave unrelated temporary files a
     assert(not pcall(cfg.set,cfg,"reading","finish_tag",string.rep("a",1024*1024)))
     eq(Settings.open(path).token,"saved")
 end)
+
+test("portable tabs retain filter settings but exclude article IDs and geometry",function()
+    write([[{"library":{"layout":"classic","locations":["inbox","feed"]}}]])
+    local cfg=Settings.open(path)
+    eq(#cfg.library.tabs,4)
+    cfg:saveTabs({{name="Weekends",location="new",tag="walk",query="field",sort="title",
+        reverse=true,ready=true,anchor="private",page=4,size=5,tab="Inbox"}})
+    local raw=read()
+    assert(not raw:find("private",1,true))
+    cfg=Settings.open(path)
+    eq(cfg.source,"new,feed")
+    eq(#cfg.library.tabs,1)
+    local t=cfg.library.tabs[1]
+    eq(cfg.data.library.tabs[1].location,"inbox")
+    eq(t.location,"new")
+    eq(t.name,"Weekends")
+    assert(t.tag=="walk" and t.query=="field" and t.ready and t.reverse and t.sort=="title")
+    assert(not t.page and not t.anchor and not t.size and not t.tab)
+    for _,bad in ipairs({'[]','[null]','[{"name":"Bad","location":"invalid"}]',
+        '[{"name":"Same","location":"all"},{"name":"Same","location":"later"}]'}) do
+        write('{"library":{"tabs":'..bad..'}}')
+        cfg=Settings.open(path)
+        eq(#cfg.library.tabs,5)
+        eq(cfg.library.tabs[1].name,"Inbox")
+    end
+end)

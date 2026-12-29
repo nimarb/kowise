@@ -73,10 +73,9 @@ function Panel:rebuild()
     self.factor=font
     self.head,self.tabs,self.tools,self.foot=scale(59),scale(48),scale(46),scale(50)
     self.resumeDoc=library and self:resumeCandidate()
-    self.stats=scale(32)
-    if library and self.picks then self.stats,self.tools=0,0 end
+    if library and self.picks then self.tools=0 end
     self.resumeH=self.resumeDoc and scale(48) or 0
-    self.start=self.head+(library and self.tabs+self.tools+self.stats+self.resumeH or self.mode=="tags" and self.tabs or 0)
+    self.start=self.head+(library and self.tabs+self.tools+self.resumeH or self.mode=="tags" and self.tabs or 0)
     if field then self.start=self.start+field:getSize().h+scale(12) end
     self.transferH=(self.host.transfer or self.host.transferResult) and scale(41) or 0
     local usable=self.contentH-self.start-self.foot-self.transferH
@@ -282,12 +281,9 @@ function Panel:paintTo(bb,x,y)
         line(y+self.head+self.tabs)
         local top=y+self.head+self.tabs
         if self[1] then self[1]:paintTo(bb,x+pad,top+scale(6)) end
-        if m.stats then
+        if m.tools then
             bar(m.tools,top,self.tools,16)
             top=top+self.tools
-            line(top)
-            bar(m.stats,top,self.stats,14)
-            top=top+self.stats
         end
         if m.resume then
             line(top)

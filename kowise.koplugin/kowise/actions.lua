@@ -51,6 +51,7 @@ function Actions.actions(w)
     local n=c.config.downloads.per_sync
     n=math.min(100,Options.downloadLimit(c.config,n==0 and 10 or n))
     local rows={
+        row("Settings","Account, library, downloads and sync",function()w:push("settings")end),
         row("Download next "..n,"First eligible articles in this sort order",function()
             local plan=c:forDownload(w.view,n)
             if #plan==0 then w.host:notice("No new articles in this view to download.") return end
@@ -69,8 +70,8 @@ function Actions.actions(w)
         rows[#rows+1]=row("Previous batch","Return without connecting",function()w:stepBatch(-1)end)
     end
     rows[#rows+1]=row("Storage","Review downloads on this Kindle",function()w:push("storage")end)
-    rows[#rows+1]=row("Settings","Limits, offline and display",function()w:push("settings")end)
-    return "List actions",rows
+    local title=batch.number and batch.number>1 and ("Menu (Batch "..batch.number..")") or "Menu"
+    return title,rows
 end
 
 function Actions.plan(w,list)
@@ -100,7 +101,7 @@ function Actions.reviewPicks(w,list)
             w:home()
             if #skipped>0 then
                 w:text(count.." changed, "..#skipped.." skipped",table.concat(skipped,"\n"))
-            else w.host:notice(count.." articles updated. Tap Undo to reverse.") end
+            else w.host:notice(count.." articles updated. Tap Menu → Undo to reverse.") end
         end)
     end
     local rows={
