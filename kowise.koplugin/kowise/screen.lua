@@ -142,9 +142,21 @@ end
 function Panel:onTap(_,g) return self:touch(g.pos,false) end
 function Panel:onHold(_,g) return self:touch(g.pos,true) end
 
-local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,line)
+-- Resolve only visible rows. A font collection can contain several faces.
+local function previewFace(name,point)
+    local cre=require("document/credocument"):engineInit()
+    local file,index=cre.getFontFaceFilenameAndFaceIndex(name)
+    if not file then
+        -- Some script fonts only ship an italic face.
+        file,index=cre.getFontFaceFilenameAndFaceIndex(name,nil,true)
+    end
+    if file and index then return Font:getFace(file,point,index) end
+end
+
+local function label(bb,x,y,w,h,text,point,bold,align,wrapPoint,line,previewFont)
     local value=tostring(text or ""):gsub("[\r\n\t]+"," ")
-    local widget=Text:new{text=value,face=Font:getFace("cfont",point),
+    local face=previewFont and previewFace(previewFont,point)
+    local widget=Text:new{text=value,face=face or Font:getFace("cfont",point),
         padding=0,bold=bold or false,max_width=w}
     if wrapPoint and widget:isTruncated() then
         widget:free()
@@ -318,7 +330,7 @@ function Panel:paintTo(bb,x,y)
         local rest=r.sub and (room and 2 or 1)*meta or 0
         local available=rh-rest-2*inset
         local titleBottom=label(bb,left,top+inset,width,available,r.title,
-            floor((room and 21 or 18)*f),true,nil,room and floor(18*f),titleLine)
+            floor((room and 21 or 18)*f),not r.previewFont,nil,room and floor(18*f),titleLine,r.previewFont)
         if titleLine then
             label(bb,x+pad,top,checkWidth,rh,r.checked and "☑" or "☐",floor(18*f),true,nil,nil,titleLine)
         end

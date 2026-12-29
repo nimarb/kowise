@@ -53,6 +53,7 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `downloads.images_mb` | `6` | Inline image budget per article (0–8 MiB). `0` skips inline images. Covers download separately when external downloads are allowed. |
 | `downloads.original_mb` | `32` | Maximum size per PDF or EPUB (1–128 MiB). |
 | `downloads.external` | `true` | Allow requests to publishers and image hosts for images, covers and PDFs missing from Reader. |
+| `reading.font` | `""` | Choose an installed font in Settings → Reading → Article font. Applies to existing and new HTML articles only. An empty or unavailable font uses KOReader’s font for each article. |
 | `reading.simplify_formatting` | `true` | Use consistent text size and color in newly downloaded articles. |
 | `reading.auto_archive` | `false` | Archive articles when KOReader marks them finished. |
 | `reading.finish_tag` | `""` | Tag to add when an article is finished. Leave empty to disable. |

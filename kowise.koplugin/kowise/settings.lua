@@ -33,6 +33,7 @@ function Settings:apply(data)
         self.sync.local_changes=false
     end
     self.reading.finish_tag=Options.tagName(self.reading.finish_tag)
+    if type(self.reading.font)~="string" or self.reading.font:find("%c") then self.reading.font="" end
     for key,rule in pairs(Options.flags) do
         local group=self[rule.group]
         if type(group[key])~="boolean" then group[key]=rule.default==true end

@@ -25,6 +25,7 @@
     "external": true
   },
   "reading": {
+    "font": "",
     "simplify_formatting": true,
     "auto_archive": false,
     "finish_tag": ""

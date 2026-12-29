@@ -88,7 +88,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         end)
         section("Library","Sources, tabs, appearance and swipes","librarySettings")
         section("Downloads","Selection, storage and images","downloadSettings")
-        section("Reading","Article formatting and finish actions","readingSettings")
+        section("Reading","Article font, formatting and finish actions","readingSettings")
         section("Sync","Airplane mode, uploads and position","syncSettings")
         section("Advanced","Full inventory, external access and search","advanced")
         return "Settings",rows
@@ -151,10 +151,17 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         end
         return "Downloads",rows
     end
+    local readerFont="Use KOReader font"
     function Browser:readingSettings()
         local rows={}
         local config=self.catalog.config
         local tag=config.reading.finish_tag
+        local font=config.reading.font
+        rows[1]=row("Article font",font~="" and font or readerFont,function()
+            local faces=require("document/credocument"):engineInit().getFontFaces()
+            table.sort(faces)
+            self:push("articleFonts",faces)
+        end)
         addFlag(self,rows,"simplify_formatting")
         addFlag(self,rows,"auto_archive")
         rows[#rows+1]=row("Tag finished articles",tag~="" and "#"..tag or "Off. Tap to set a tag for finished articles",function()
@@ -164,6 +171,35 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
             end})
         end)
         return "Reading",rows
+    end
+    function Browser:articleFonts(faces)
+        local config=self.catalog.config
+        local current=config.reading.font
+        local function choice(face,title,hint)
+            local item=checkbox(current==face,title,hint,function()
+                config:set("reading","font",face)
+                self.host:applyArticleFont(face)
+                self:onBack()
+            end)
+            if face~="" then item.previewFont=face end
+            return item
+        end
+        local rows={choice("",readerFont,"Follow the font set for each article")}
+        local selected
+        for _,face in ipairs(faces) do
+            if face==current then
+                selected=choice(face,face)
+            else
+                rows[#rows+1]=choice(face,face)
+            end
+        end
+        if selected then
+            table.insert(rows,2,selected)
+        elseif current~="" then
+            rows[1].checked=true
+            rows[1].sub=current.." unavailable. Using KOReader font"
+        end
+        return "Article font",rows
     end
     function Browser:swipes(key)
         local rows={}
