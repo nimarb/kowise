@@ -277,7 +277,7 @@ test("verification resumes after the last complete batch without needing a netwo
     h.files.checks.provider=function()checks=checks+1 return true end
     h:resumeTransfer()
     eq(checks,3)
-    eq(h.transferResult.text,"35 checked · 0 need attention")
+    eq(h.transferResult.text,"35 checked, 0 need attention")
     eq(c:state("paused_job"),nil)
     c:close()
 end)

@@ -45,7 +45,7 @@ function Transfer:report(q,delay)
     end
     if q.op=="body" and self.total and self.total>0 then
         self.total=math.max(q.completed+1,self.total)
-        text="Downloading · "..(q.completed+1).." of "..self.total
+        text="Downloading "..(q.completed+1).." of "..self.total
     end
     self.waitUntil=delay and os.time()+delay
     if delay then
@@ -55,11 +55,11 @@ function Transfer:report(q,delay)
             if current~=self or self.waitUntil~=untilTime then return end
             local left=untilTime-os.time()
             if left<=0 then return end
-            self.text="Waiting "..left.." s · "..label
+            self.text="Waiting "..left.." s: "..label
             if self.host then self.host:updateTransfer(false) end
             UI:scheduleIn(math.min(5,left),countdown)
         end
-        text="Waiting "..delay.." s · "..text
+        text="Waiting "..delay.." s: "..text
         UI:scheduleIn(math.min(5,delay),countdown)
     end
     if self.text==text and previous==self.item then return end
@@ -85,13 +85,13 @@ local function finish(job,ok,result)
     local host=job.host
     if host then host.transfer=nil end
     local message
-    if job.cancelled then message=job.pauseMessage or "Paused · tap Resume to continue"
-    elseif not ok then message="Sync stopped · check storage and retry"
+    if job.cancelled then message=job.pauseMessage or "Paused. Tap Resume to continue"
+    elseif not ok then message="Sync stopped. Check storage and retry"
     elseif result.error or result.partial then message=result.error or result.partial
     elseif result.message then message=result.message
     elseif job.batch then message="Previews loaded"
     else
-        message=("Sync complete · %d saved · %d failed · %d confirmed"):format(result.ready,result.failed,result.sent)
+        message=("Sync complete: %d saved, %d failed, %d confirmed"):format(result.ready,result.failed,result.sent)
     end
     local complete=ok and not job.cancelled and not result.error and not result.partial
     local resumable=job.plan and (job.cancelled or ok and (result.partial or result.error=="Storage budget reached"
@@ -106,7 +106,7 @@ local function finish(job,ok,result)
             if complete and result.path then c:saveState("last_export",result.path) end
         end)
         if not saved then
-            message="Could not save transfer status · check storage"
+            message="Could not save transfer status. Check storage"
             complete=false
         end
     end
@@ -196,7 +196,7 @@ function Transfer.saveLink(host,url)
     whenReady(host,nil,true,function(token)
         Transfer.run(host,function(job,active)
             job.notify=true
-            job.pauseMessage="Link save interrupted · check Readwise"
+            job.pauseMessage="Link save interrupted. Check Readwise"
             local Runner=require("kowise/runner")
             local request=Runner.new(job.catalog,Runner.worker(token,active,job))
             local r=request({op="save_link",body={url=url},label="Adding to Readwise"})

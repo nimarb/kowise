@@ -30,7 +30,7 @@ test("sync center makes missing items and queued work visible without network",f
     display.tap(w,"Queue download")
     display.tap(w,"‹ Back")
     display.tap(w,"Sync","hold")
-    display.find("1 queued · 0 failed · 0 text only")
+    display.find("1 queued, 0 failed, 0 text only")
     display.tap(w,"Settings")
     display.tap(w,"Downloads")
     display.tap(w,"Download selection")
@@ -263,7 +263,7 @@ test("rebuild with a resume shortcut and Undo fits an older Paperwhite in both o
         display.w,display.h=size[1],size[2]
         w:onScreenResize()
         display.paint(w)
-        display.find("Continue reading · 12% · "..d.title)
+        display.find("Continue reading (12%): "..d.title)
         display.find("Undo")
         display.tap(w,"Actions")
         display.tap(w,"Select articles")

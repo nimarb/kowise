@@ -104,17 +104,17 @@ UI:nextTick(function()
     function Browser:sync()
         local title,rows=sync(self)
         if not self.host.transfer and not self.catalog:state("paused_job") then
-            rows[1]={title="Try transfer demo",sub="Simulate 8 downloads while you read · offline",tap=function()
+            rows[1]={title="Try transfer demo",sub="Simulate 8 offline downloads while you read",tap=function()
                 require("kowise/transfer").run(self.host,function(job,active)
-                    job.pauseMessage="Demo paused · restart from Sync"
+                    job.pauseMessage="Demo paused. Restart from Sync"
                     local worker=require("kowise/runner").worker(nil,active,job,function()
                         require("socket").sleep(2)
                         return {code=200}
                     end)
                     for i=1,8 do
-                        if not worker({op="demo",completed=i-1,total=8,label="Demo · Downloading "..i.." of 8"},0) then break end
+                        if not worker({op="demo",completed=i-1,total=8,label="Demo: Downloading "..i.." of 8"},0) then break end
                     end
-                    return {message="Demo complete · no files changed"}
+                    return {message="Demo complete. No files changed"}
                 end)
             end}
         end

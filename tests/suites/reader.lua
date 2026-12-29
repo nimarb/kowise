@@ -167,7 +167,7 @@ test("reader menu updates per article, marking read keeps the page and queues pr
     c:saveState("paused_job",{kind="download"})
     assert(menu()["Resume transfer"])
     h.transfer={text="Downloading"}
-    assert(menu()["Pause · Downloading"] and not menu()["Resume transfer"])
+    assert(menu()["Pause: Downloading"] and not menu()["Resume transfer"])
     c:close()
 end)
 
@@ -394,7 +394,7 @@ test("Continue reading, notebook jumps and auto-archive use native KOReader stat
     local mark={drawer="lighten",pos0="x1",pos1="x2",page="where",text="A sentence."}
     c:capture(path,{mark},0.42)
     local w=widget(c,fm.files,fm)
-    display.tap(w,"Continue reading · 42% · A day goto")
+    display.tap(w,"Continue reading (42%): A day goto")
     eq(fm.ui.file,path)
     local reader=boot()
     local status={status="reading"}

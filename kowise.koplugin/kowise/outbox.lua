@@ -61,11 +61,11 @@ return function(Catalog,str,tagNames)
                 local d=self:detail(id)
                 local pending=pendingChange(self,id,field)
                 if not d or pending and pending.state~="queued" then
-                    skipped[#skipped+1]=(d and d.title or id).." · unavailable or awaiting review"
+                    skipped[#skipped+1]=(d and d.title or id)..": unavailable or awaiting review"
                 else
                     local wanted=field=="tags" and withTag(d.tags,value) or value
                     if json.encode(d[field])==json.encode(wanted) then
-                        skipped[#skipped+1]=d.title.." · already set"
+                        skipped[#skipped+1]=d.title..": already set"
                     else
                         group[#group+1]=put(self,d,field,wanted,pending)
                     end

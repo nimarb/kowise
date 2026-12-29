@@ -199,7 +199,7 @@ function Panel.readerBar(host)
             local pad=scale(22)
             local length=floor(r.w*0.25)
             track(bb,x+pad,y+r.y+floor((r.h-scale(3))/2),length,state)
-            label(bb,x+pad*2+length,y+r.y,r.w-pad*3-length,r.h,"Kowise · "..state.text,10,true)
+            label(bb,x+pad*2+length,y+r.y,r.w-pad*3-length,r.h,"Kowise: "..state.text,10,true)
         else
             track(bb,x,y+r.y,r.w,state)
         end

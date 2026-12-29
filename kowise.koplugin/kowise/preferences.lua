@@ -40,7 +40,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local names=Sources.list(selected)
         local all=true
         for _,loc in ipairs(Sources.library) do all=all and selected[loc]==true end
-        rows[#rows+1]=checkbox(all,"All locations","Whole library · Feed is separate",function()
+        rows[#rows+1]=checkbox(all,"All locations","Whole library (excluding Feed)",function()
             for _,loc in ipairs(Sources.library) do selected[loc]=not all end
             self:rebuild()
         end)
@@ -68,8 +68,8 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local enabled=c.config[rule.group][key]
         local hint=rule[2]
         if key=="inline_images" or key=="covers" then
-            if not c.config.downloads.external then hint="Paused · allow external downloads first"
-            elseif c.config.downloads.images_mb==0 then hint="Paused · increase image budget in Storage" end
+            if not c.config.downloads.external then hint="Paused. Allow external downloads first"
+            elseif c.config.downloads.images_mb==0 then hint="Paused. Raise the image budget in Storage" end
         end
         local function apply()
             if w.host.transfer and (rule.group~="reading" or key=="simplify_formatting") then
@@ -89,9 +89,9 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local function section(title,sub,mode)
             rows[#rows+1]=row(title,sub,function()self:push(mode)end)
         end
-        rows[1]=row("Reader access token",self.host:hasToken() and "Configured · change profile"
+        rows[1]=row("Reader access token",self.host:hasToken() and "Configured. Tap to change profile"
             or "Enter here or use settings/kowise.json",function()
-            self:input("Readwise token · save locally","",function(s)
+            self:input("Readwise token (saved locally)","",function(s)
                 if s:match("%S") then self.host:setToken(s:match("^%s*(.-)%s*$"),self) end
             end,"password")
         end)
@@ -129,8 +129,8 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
             end)
         end
         return "Feed mode",{
-            choice("triage","Tap for actions · download manually"),
-            choice("read","Tap to download and open · sync Feed previews"),
+            choice("triage","Tap for actions. Download manually"),
+            choice("read","Tap to download and open. Sync Feed previews"),
         }
     end
     function Browser:downloadSettings()
@@ -152,7 +152,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local tag=config.reading.finish_tag
         addFlag(self,rows,"simplify_formatting")
         addFlag(self,rows,"auto_archive")
-        rows[#rows+1]=row("Tag finished articles",tag~="" and "#"..tag or "Off · add a tag when marked Finished",function()
+        rows[#rows+1]=row("Tag finished articles",tag~="" and "#"..tag or "Off. Tap to set a tag for finished articles",function()
             self:push("tags",{title="Tag finished articles",clear=tag~="",choose=function(name)
                 config:set("reading","finish_tag",name)
                 self:onBack()
@@ -169,7 +169,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local rows={}
         for _,action in ipairs({"page","archive","later","download"}) do
             rows[#rows+1]=checkbox(self.catalog.config.reading[key]==action,Options.swipes[action],
-                action=="page" and "Default" or "Start on an article · arrows still turn pages",function()
+                action=="page" and "Default" or "Swipe on an article. Arrows still turn pages",function()
                     self.catalog.config:set("reading",key,action)
                     self:onBack()
                 end)
@@ -183,7 +183,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     end
     function Browser:advanced()
         local c=self.catalog
-        local rows={row("Full inventory",c.config.library.preview_limit==0 and "On · tap to limit" or "Off · very large sync",function()
+        local rows={row("Full inventory",c.config.library.preview_limit==0 and "On. Tap to set a limit" or "Off. Full sync can be very large",function()
             if c.config.library.preview_limit==0 then self:editLimit(true) return end
             self.host:confirm("Load your entire Reader inventory on the next sync? The file download limit still applies.",function()
                 if self.host.transfer then self.host:pauseTransfer() end
