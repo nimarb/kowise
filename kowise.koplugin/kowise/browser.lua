@@ -21,7 +21,7 @@ end
 local function limitText(c)
     local cap=c.config.library.preview_limit
     if cap==0 then return "Unlimited · full inventory" end
-    return cap.." per batch · "..sourceText(c.config.source)
+    return cap.." per list · "..sourceText(c.config.source)
 end
 
 local function button(text,tap,width,bold,font)
@@ -48,6 +48,7 @@ function Browser:init()
     self.mode=self.readerTags and "tags" or "library"
     self.selected=self.readerTags
     self.stack={}
+    self.tabAnchors={}
     self.sheet_page=1
     self.compact=self.catalog.config.reading.compact
     self.large=self.catalog.config.reading.large_text
@@ -87,6 +88,23 @@ function Browser:onBack()
     end
     return true
 end
+function Browser:batchState()
+    if self.picks or not Selection.limited(self.view) or self.host.transfer or self.catalog:state("paused_job") then return {} end
+    return self.catalog:batchState(Sources.section(self.view.location))
+end
+function Browser:stepBatch(direction)
+    local batch=self:batchState()
+    if not batch.number then return end
+    if direction==1 and batch.more and not batch.cached then
+        self.host:start(self,"load_next")
+        return
+    end
+    if self.catalog:stepBatch(direction,Sources.section(self.view.location)) then
+        -- Catalog:page clamps to the last page of the preceding batch.
+        self.view.page,self.view.anchor=direction==-1 and math.huge or 1,nil
+        self:home()
+    end
+end
 function Browser:turn(delta)
     local p=self.model
     local target=p.page+delta
@@ -96,6 +114,8 @@ function Browser:turn(delta)
             self.view.page,self.view.anchor=target,nil
         else self.sheet_page=target end
         self:rebuild()
+    elseif self.mode=="library" and (delta==1 or delta==-1) then
+        self:stepBatch(delta)
     end
 end
 function Browser:setView(view)
@@ -191,13 +211,17 @@ function Browser:library()
         or {"new","later","archive","feed","all"}
     for _,loc in ipairs(tabs) do
         local b=button(locations[loc],function()
-            self:setView({location=loc,category=v.category,tag=v.tag,query=v.query,ready=v.ready,within=v.within,
+            -- Restore the visible article even if the transfer bar changed page size.
+            local first=self.model.rows[1]
+            self.tabAnchors[v.location or "all"]=first and first.id
+            self:setView({location=loc,anchor=self.tabAnchors[loc],category=v.category,tag=v.tag,query=v.query,ready=v.ready,within=v.within,
                 scope=v.scope,preset=v.preset,sort=v.preset and v.sort,reverse=v.preset and v.reverse})
         end)
         b.active=loc==v.location
         m.tabs[#m.tabs+1]=b
     end
-    local batch=self.catalog:batchState()
+    local batch=self:batchState()
+    m.more=batch.more
     local loaded=batch.number and batch.number>1 and ("Batch "..batch.number) or (page.count..(page.count==1 and " article" or " articles"))
     m.stats={button(loaded,function()self:push("actions")end),
         button(page.offline.." offline",function()
@@ -243,9 +267,11 @@ function Browser:library()
         end
     end
     if page.count==0 then
-        local last=self.catalog:state("last_sync")
-        local new=not last and libraryStatus.has_docs==0
-        local other=last and locations[v.location] and not Sources.selected(last.source)[v.location] and Selection.limited(v)
+        local library,feed=self.catalog:window("library"),self.catalog:window("feed")
+        local synced=library or feed
+        local loaded=v.location=="feed" and feed or library and Sources.selected(library.source)[v.location]
+        local new=not synced and libraryStatus.has_docs==0
+        local other=synced and locations[v.location] and not loaded and Selection.limited(v)
             and v.location~="all" and not v.preset and not v.query and not v.category and not v.tag and not v.ready
             and self.catalog.config.library.preview_limit>0
         m.empty=new and "Welcome to Kowise" or "No articles in this view"
@@ -373,7 +399,7 @@ function Browser:buildModel()
     local actions=self.mode=="library" and not self.picks
     local both=actions and undo
     m.footer={button("‹",function()self:onPrevPage()end,both and .13 or .18,true,28),
-        button("Page "..m.page.." / "..m.pages,function()self:jump()end,both and .32 or (actions or undo) and .39 or .64)}
+        button("Page "..m.page.." / "..m.pages..(m.more and "+" or ""),function()self:jump()end,both and .32 or (actions or undo) and .39 or .64)}
     if actions then
         m.footer[#m.footer+1]=button("Actions",function()self:push("actions")end,both and .23 or .25,true)
     end
@@ -410,7 +436,7 @@ end
 function Browser:jump()
     self:input("Go to page",tostring(self.model.page),function(s)
         local number=tonumber(s)
-        if number then self:turn(math.floor(number)-self.model.page) end
+        if number and number>=1 and number<=self.model.pages then self:turn(math.floor(number)-self.model.page) end
     end,"number")
 end
 function Browser:search(within)

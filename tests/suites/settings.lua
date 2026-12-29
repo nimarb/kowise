@@ -52,7 +52,7 @@ test("the unchanged starter leaves sign-in optional and accepts a token later",f
     write(template,starter)
     local cfg=Settings.open(saved,758,starter)
     assert(not cfg.invalid and not cfg.token)
-    eq(cfg.library.preview_limit,50)
+    eq(cfg.library.preview_limit,100)
     eq(cfg.data.token,"YOUR_READWISE_ACCESS_TOKEN")
     for key in pairs(cfg.data) do eq(key,"token") end
     cfg:setToken("entered-on-device")
@@ -81,7 +81,7 @@ test("the example and a prefilled starter keep device defaults after a UI edit",
         assert(not cfg.invalid)
         eq(cfg.token,raw==prefilled and "test-only" or nil)
         eq(cfg.source,"new")
-        eq(cfg.library.preview_limit,50)
+        eq(cfg.library.preview_limit,100)
         eq(cfg.downloads.per_sync,5)
         cfg:set("downloads","inline_images",false)
         cfg=Settings.open(path,1264)
@@ -143,7 +143,7 @@ test("invalid files stay untouched and invalid limits and upload flags fall back
     write([[{"library":{"preview_limit":-1,"locations":["unknown"]},"downloads":{"article_mb":999},
         "sync":{"upload_edits":"true","upload_highlights":1,"reading_position":null}}]])
     local cfg=Settings.open(path,758)
-    eq(cfg.library.preview_limit,50)
+    eq(cfg.library.preview_limit,100)
     eq(cfg.source,"new")
     eq(cfg.downloads.article_mb,7.5)
     assert(not cfg.sync.upload_edits and not cfg.sync.upload_highlights and not cfg.sync.reading_position)

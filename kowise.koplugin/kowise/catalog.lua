@@ -113,13 +113,32 @@ function Catalog:upsert(raw)
     local changed=self.db:one("SELECT changes() AS n").n>0
     if changed then self:project(id) end
 end
+local function windowKey(section)
+    return section=="feed" and "last_feed" or "last_sync"
+end
+function Catalog:window(section)
+    return self:state(windowKey(section))
+end
+local function scanKey(section)
+    return section=="feed" and "feed_scan" or "scan"
+end
+function Catalog:scan(section)
+    return self:state(scanKey(section))
+end
+function Catalog:discardScan(section)
+    local scan=self:scan(section)
+    if not scan then return end
+    self:saveState(scanKey(section),nil)
+    if scan.slot then self.db:query("DELETE FROM library_window WHERE slot=?",scan.slot) end
+end
+
 -- Only unfinished work lives in scan. Publish the last completed page atomically.
 local function checkpointScan(c,scan)
     if scan.complete then
-        c:saveState("last_sync",scan)
-        c:saveState("scan",nil)
+        c:saveState(windowKey(scan.section),scan)
+        c:saveState(scanKey(scan.section),nil)
     else
-        c:saveState("scan",scan)
+        c:saveState(scanKey(scan.section),scan)
     end
 end
 
@@ -236,14 +255,14 @@ end
 -- An article opened from an earlier batch can be absent from the latest
 -- preview. Refresh at most one such ID. Pending uploads already read it.
 function Catalog:positionOutsideWindow(current)
-    local last=self:state("last_sync")
-    if not last or not last.slot then return end
+    local ids=Selection.windowIds(self)
+    if not ids then return end
     if not current then
         local recent=self:resume()
         if not Position.supported(recent) then return end
         current=recent.id
     end
-    if self.db:one("SELECT 1 FROM library_window WHERE slot=? AND id=?",last.slot,current)
+    if self.db:one("SELECT 1 FROM ("..ids..") WHERE id=?",current)
         or self.db:one("SELECT 1 FROM changes WHERE id=? AND field='reading_progress'",current) then return end
     return current
 end
@@ -304,38 +323,38 @@ end
 
 -- Batch history holds IDs and cursors only. A refresh starts a new history
 -- once the first replacement batch is complete. Pausing keeps the old list.
-function Catalog:expireBatch()
-    local prev=self:state("last_sync")
+function Catalog:expireBatch(section)
+    local prev=self:window(section)
     prev.truncated,prev.streams=false,nil
     self.db:transaction(function()
-        self:saveState("last_sync",prev)
+        self:saveState(windowKey(section),prev)
         self.db:query("UPDATE batches SET snapshot=? WHERE slot=?",json.encode(prev),prev.slot)
     end)
 end
-function Catalog:batchState()
-    local prev=self:state("last_sync")
-    if not prev or not prev.slot then return {} end
-    local scan=self:state("scan")
-    if prev.cap~=self.config.library.preview_limit or prev.source~=self.config.source
-        or scan then return {} end
-    local nextSlot=self.db:one("SELECT slot FROM batches WHERE slot=?",prev.slot+1)
-    return {previous=prev.batch>1,more=nextSlot or prev.truncated,
-        cached=nextSlot~=nil,number=prev.batch}
+function Catalog:batchState(section)
+    section=section or "library"
+    local prev=self:window(section)
+    if not prev or not prev.slot or prev.cap~=self.config.library.preview_limit
+        or prev.source~=Sources.forSection(self.config.source,section) then return {} end
+    local scan=self:scan(section)
+    if scan and scan.batch==1 then return {} end
+    local cached=self.db:one("SELECT slot FROM batches WHERE section=? AND number=?",section,prev.batch+1)~=nil
+    return {previous=prev.batch>1,more=cached or prev.truncated,cached=cached,number=prev.batch}
 end
-function Catalog:stepBatch(direction)
-    local state=self:batchState()
+function Catalog:stepBatch(direction,section)
+    section=section or "library"
+    local state=self:batchState(section)
     if not (direction==-1 and state.previous or direction==1 and state.cached) then return false end
-    local slot=self:state("last_sync").slot+direction
-    local batch=json.decode(self.db:one("SELECT snapshot FROM batches WHERE slot=?",slot).snapshot)
-    self:saveState("last_sync",batch)
+    local batch=self.db:one("SELECT snapshot FROM batches WHERE section=? AND number=?",section,state.number+direction)
+    self:saveState(windowKey(section),json.decode(batch.snapshot))
     return true
 end
-function Catalog:beginWindow(cap,source,advance)
-    local prev=self:state("last_sync")
-    if advance and not self:batchState().more then return end
-    local slot=self.db:one("SELECT coalesce(max(slot),0)+1 AS n FROM batches").n
-    local scan={slot=slot,cap=cap,source=source,count=0,fresh=true,batch=1}
+function Catalog:beginWindow(cap,source,advance,section)
+    if advance and not self:batchState(section).more then return end
+    local slot=(self:state("preview_slot") or 0)+1
+    local scan={section=section,slot=slot,cap=cap,source=source,count=0,fresh=true,batch=1}
     if advance then
+        local prev=self:window(section)
         scan.streams,scan.turn=prev.streams,prev.turn
         scan.batch=prev.batch+1
     else
@@ -344,12 +363,19 @@ function Catalog:beginWindow(cap,source,advance)
     return scan
 end
 
+function Catalog:clearBatches(section)
+    self.db:query("DELETE FROM library_window WHERE slot IN (SELECT slot FROM batches WHERE section=?)",section)
+    self.db:query("DELETE FROM batches WHERE section=?",section)
+    self:saveState(windowKey(section),nil)
+end
+
 -- Keep only unique library documents, with one shared limit across locations.
 -- Checkpoint every cursor in the same transaction as the rows it produced.
 function Catalog:ingestWindow(rows,scan,stream,quota,nextPage)
     self.db:transaction(function()
         if scan.fresh then
-            self.db:query("DELETE FROM library_window WHERE slot=?",scan.slot)
+            -- Reserve a distinct slot even when the first page contains no articles.
+            self:saveState("preview_slot",scan.slot)
             scan.fresh=nil
         end
         local skip=stream.skip or 0
@@ -380,11 +406,8 @@ function Catalog:ingestWindow(rows,scan,stream,quota,nextPage)
         scan.complete=scan.count>=scan.cap or not scan.truncated
         if scan.complete then
             for _,s in ipairs(scan.streams) do s.seen=nil end
-            if scan.batch==1 then
-                self.db:query("DELETE FROM batches")
-                self.db:query("DELETE FROM library_window WHERE slot<>?",scan.slot)
-            end
-            self.db:query("INSERT INTO batches VALUES(?,?)",scan.slot,json.encode(scan))
+            if scan.batch==1 then self:clearBatches(scan.section) end
+            self.db:query("INSERT INTO batches VALUES(?,?,?,?)",scan.slot,scan.section,scan.batch,json.encode(scan))
         end
         checkpointScan(self,scan)
     end)

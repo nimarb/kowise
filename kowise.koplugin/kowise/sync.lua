@@ -54,21 +54,37 @@ function Sync:refreshTags(plan)
     until not plan.tagCursor
 end
 
-function Sync:pull(full,advance,resuming,plan)
+function Sync:pullSection(options,section)
     local c=self.c
-    local prev=c:state("last_sync")
-    local scan=not full and c:state("scan")
+    local plan,full,advance=options.plan,options.full,options.next_batch
+    local prev=c:window(section)
+    local scan=c:scan(section)
     local cap=c.config.library.preview_limit
-    local source=cap>0 and c.config.source or nil
-    if scan and ((scan.cap or 0)~=cap or scan.source~=source) then scan=nil end
-    if advance and (cap==0 or scan and not (resuming and scan.batch and scan.batch>1)) then return "Finish the current sync first" end
+    local source
+    if cap>0 then source=Sources.forSection(c.config.source,section) end
+    if source==false then
+        if prev or scan then
+            c.db:transaction(function()
+                c:discardScan(section)
+                c:clearBatches(section)
+            end)
+        end
+        return
+    end
+    if scan and (full or (scan.cap or 0)~=cap or scan.source~=source) then
+        c:discardScan(section)
+        scan=nil
+    end
+    if advance and (cap==0 or scan and (not prev or not prev.batch or scan.batch~=prev.batch+1)) then
+        return "Finish the current sync first"
+    end
     if cap>0 and not scan then
-        scan=c:beginWindow(cap,source,advance)
+        scan=c:beginWindow(cap,source,advance,section)
         if not scan then return "No further batch available" end
     elseif not scan then
         local after=not full and prev and prev.boundary
         if prev and prev.audit and os.time()-prev.audit>604800 then after=nil end
-        scan={after=after or nil,count=0,seen={}}
+        scan={section=section,after=after or nil,count=0,seen={}}
     end
     -- Reader can interleave arbitrary numbers of Feed items and annotations.
     -- Bound work even when none of the first pages contain library articles.
@@ -80,13 +96,13 @@ function Sync:pull(full,advance,resuming,plan)
         local response=self.request({op="list",cursor=stream.cursor,after=scan.after,location=stream.location,
             page_size=math.min(100,quota+(stream.skip or 0)),
             completed=scan.count,total=cap,
-            label=cap>0 and ("Loading library · "..scan.count.." / "..cap)
+            label=cap>0 and ("Loading "..section.." · "..scan.count.." / "..cap)
                 or ("Updating library · "..scan.count.." received")})
         if not validPage(response) then
             if stream.cursor and (response.code==400 or response.code==410) then
-                c:saveState("scan",nil)
+                c:discardScan(section)
                 if scan.batch and scan.batch>1 then
-                    c:expireBatch()
+                    c:expireBatch(section)
                     return "Batch expired. Sync now to refresh from the beginning."
                 end
             end
@@ -99,7 +115,7 @@ function Sync:pull(full,advance,resuming,plan)
         local nextPage=data.nextPageCursor
         if nextPage==json.null or nextPage=="" then nextPage=nil end
         if nextPage and (type(nextPage)~="string" or nextPage==stream.cursor or stream.seen[nextPage]) then
-            c:saveState("scan",nil)
+            c:discardScan(section)
             return "Invalid or repeated page cursor. Retry to restart the scan."
         end
         if not plan.cursorSaved then
@@ -126,6 +142,20 @@ function Sync:pull(full,advance,resuming,plan)
     until scan.complete
 end
 
+function Sync:pull(options)
+    local plan=options.plan
+    if self.c.config.library.preview_limit==0 then return self:pullSection(options,"library") end
+    if plan.section or options.next_batch then
+        return self:pullSection(options,plan.section or "library")
+    end
+    -- Checkpoint the handoff so resuming Feed never reloads the library.
+    local err,partial=self:pullSection(options,"library")
+    if err or partial then return err,partial end
+    plan.section="feed"
+    self.c:saveState("paused_job",plan)
+    return self:pullSection(options,"feed")
+end
+
 function Sync:run(options)
     local result={sent=0,ready=0,failed=0}
     local plan=options.plan
@@ -134,7 +164,7 @@ function Sync:run(options)
         self.c:saveState("paused_job",plan)
     end
     if plan.phase=="preview" then
-        result.error,result.partial=self:pull(options.full,options.next_batch,options.resuming,plan)
+        result.error,result.partial=self:pull(options)
         if result.error or result.partial or options.next_batch or options.metadata_only then return result end
         phase("changes")
     end

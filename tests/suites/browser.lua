@@ -137,7 +137,7 @@ test("limits are editable on a small Paperwhite without syncing and persist inde
     w:push("settings")
     display.paint(w)
     display.tap(w,"Library")
-    display.tap(w,"Library preview limit")
+    display.tap(w,"Preview limit")
     eq(c.config.library.preview_limit,25)
     display.tap(w,"Load from")
     display.tap(w,"☑ All locations")

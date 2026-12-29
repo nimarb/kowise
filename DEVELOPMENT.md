@@ -14,6 +14,14 @@ Run commands from the repository root. Packaging needs Python 3.9+ and either `s
 
 [build.sh](build.sh) runs [the packager](scripts/package.py) with Python 3, verifies the SHA-256 checksum and writes `dist/kowise.koplugin.zip` and its `.sha256` file. The archive contains the listed Lua files, [LICENSE](LICENSE), [NOTICE](NOTICE) and a token-only `kowise.koplugin/kowise.json`. The packager validates the placeholder in the [full settings example](kowise.json.example) and copies only the token so device defaults apply. Add new plugin modules to the packager's allowlist and test the extracted archive before installing. Keep local credentials, profiles and generated packages out of Git.
 
+## Database migrations
+
+[migrations.lua](kowise.koplugin/kowise/migrations.lua) declares the current schema version in `current`. Each numbered SQL block brings the catalog to that version. SQLite stores the installed version in `PRAGMA user_version`.
+
+[db.lua](kowise.koplugin/kowise/db.lua) applies pending migrations in order when the catalog opens. A fresh catalog starts at version 0. The SQL and version update commit together. If a step fails, the catalog stays at its previous version and the next open retries the upgrade. A newer catalog requires a newer plugin.
+
+**Migrations are forward-only.** Append the next numbered SQL block and increment `current`. Keep transaction statements and version updates in the runner. Never change a released migration or add a down migration. Ship fixes in a new migration.
+
 ## Releases
 
 Every PR targeting `main` must pass **Test packaged plugin** against the latest base. Resolve review threads before merging. The repository has one maintainer, so a separate approving PR review is optional. Review changes to the workflow, build scripts and test harness before approving a fork run or merging a PR.
@@ -93,7 +101,7 @@ With the preview app installed, run [the image checks](tests/resize.lua) against
 ## Verification results
 
 - **Desktop tests** used components from the Kindle, KindlePW2 and KindleHF packages on macOS. Layout checks covered 600 × 800, 758 × 1024, 1072 × 1448, 1236 × 1648 and 1264 × 1680 in both orientations using KOReader's framebuffer scaling and simulated drawing.
-- **Portable settings** were checked offline in the macOS KOReader app. A 600 × 800 session saved a UI change to JSON. After a PC edit, a 1264 × 1680 session picked up the new sort order, preserved the saved view and switched from 50 previews and 5 downloads to 100 and 10.
+- **Portable settings** were checked offline in the macOS KOReader app. A 600 × 800 session saved a UI change to JSON. After a PC edit, a 1264 × 1680 session picked up the new sort order and preserved the saved view.
 - **Read-only Reader test** authenticated and loaded 25 Inbox previews in one request. Reading fractions matched on all 25. None had tags, so the tag display and filter check used a temporary local tag. Native macOS KOReader reopened five downloaded articles offline and rendered 109 pages, 26 inline images and five covers. No account data was changed.
 - **Open macOS issue**. One background worker exited in the system resolver during the first live preview request. A manual retry completed. Three subsequent local worker checks succeeded. The cause remains open.
 - **Still pending** are live uploads and physical Kindle checks, including memory use, display refresh, suspend and connectivity changes. Desktop checks cannot measure those device behaviors.

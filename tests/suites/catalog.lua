@@ -2,6 +2,42 @@ local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local sync,listed=helpers.sync,helpers.listed
 
+test("a v1 catalog upgrades once and keeps local edits",function()
+    local migrations=require("kowise/migrations")
+    local path=os.getenv("KOWISE_TMPDIR").."/upgrade.db"
+    local old=require("lua-ljsqlite3/init").open(path)
+    old:exec(migrations[1])
+    old:exec([[
+        PRAGMA user_version=1;
+        INSERT INTO batches VALUES(1,'{}');
+        INSERT INTO changes(id,field,wanted,state) VALUES('story','notes','"Keep me"','queued');
+    ]])
+    old:close()
+
+    local c=catalog(path)
+    eq(c.db:one("PRAGMA user_version").user_version,migrations.current)
+    eq(c.db:one("SELECT count(*) AS n FROM batches").n,0)
+    eq(c.db:one("SELECT wanted FROM changes").wanted,'"Keep me"')
+    c.db:query("INSERT INTO batches(slot,section,number,snapshot) VALUES(1,'feed',1,'{}')")
+    c:close()
+    c=catalog(path)
+    eq(c.db:one("SELECT section FROM batches").section,"feed")
+    c:close()
+end)
+
+test("a newer catalog is left untouched",function()
+    local sql=require("lua-ljsqlite3/init")
+    local path=os.getenv("KOWISE_TMPDIR").."/future.db"
+    local future=require("kowise/migrations").current+1
+    local conn=sql.open(path)
+    conn:exec("PRAGMA user_version="..future)
+    conn:close()
+    assert(not pcall(catalog,path))
+    conn=sql.open(path)
+    eq(tonumber(conn:rowexec("PRAGMA user_version")),future)
+    conn:close()
+end)
+
 test("library excludes children and Feed and sorts by moved or saved across UTC offsets", function()
     local c = catalog()
     c:ingest({

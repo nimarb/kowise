@@ -1,7 +1,7 @@
 {
   "token": "YOUR_READWISE_ACCESS_TOKEN",
   "library": {
-    "preview_limit": null,
+    "preview_limit": 100,
     "locations": ["inbox"],
     "layout": "triage",
     "feed_mode": "triage",

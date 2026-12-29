@@ -51,7 +51,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
                 self:rebuild()
             end)
         end
-        rows[#rows+1]=row("Apply",#names>0 and "Up to "..self.catalog.config.library.preview_limit.." previews total on next sync" or "Select at least one location",function()
+        rows[#rows+1]=row("Apply",#names>0 and "Up to "..self.catalog.config.library.preview_limit.." previews per list on next sync" or "Select at least one location",function()
             if #names==0 then self.host:notice("Select at least one location.") return end
             if self.host.transfer then self.host:pauseTransfer() end
             self.catalog.config:set("library","locations",names)
@@ -106,7 +106,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     function Browser:librarySettings()
         local c=self.catalog
         local cap=c.config.library.preview_limit
-        local rows={row(Options.limits.preview_limit.title,cap>0 and cap.." listings per batch" or "Full inventory",
+        local rows={row(Options.limits.preview_limit.title,cap>0 and cap.." for Library and "..cap.." for Feed" or "Full inventory",
             function()self:editLimit(true)end)}
         if cap>0 then
             rows[#rows+1]=row("Load from",sourceText(c.config.source),function()
