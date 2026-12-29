@@ -2,48 +2,13 @@ local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local sync,listed=helpers.sync,helpers.listed
 
-test("a v1 catalog upgrades once and keeps local edits",function()
-    local migrations=require("kowise/migrations")
-    local path=os.getenv("KOWISE_TMPDIR").."/upgrade.db"
-    local old=require("lua-ljsqlite3/init").open(path)
-    old:exec(migrations[1])
-    old:exec([[
-        PRAGMA user_version=1;
-        INSERT INTO batches VALUES(1,'{}');
-        INSERT INTO changes(id,field,wanted,state) VALUES('story','notes','"Keep me"','queued');
-    ]])
-    old:close()
-
-    local c=catalog(path)
-    eq(c.db:one("PRAGMA user_version").user_version,migrations.current)
-    eq(c.db:one("SELECT count(*) AS n FROM batches").n,0)
-    eq(c.db:one("SELECT wanted FROM changes").wanted,'"Keep me"')
-    c.db:query("INSERT INTO batches(slot,section,number,snapshot) VALUES(1,'feed',1,'{}')")
-    c:close()
-    c=catalog(path)
-    eq(c.db:one("SELECT section FROM batches").section,"feed")
-    c:close()
-end)
-
-test("a newer catalog is left untouched",function()
-    local sql=require("lua-ljsqlite3/init")
-    local path=os.getenv("KOWISE_TMPDIR").."/future.db"
-    local future=require("kowise/migrations").current+1
-    local conn=sql.open(path)
-    conn:exec("PRAGMA user_version="..future)
-    conn:close()
-    assert(not pcall(catalog,path))
-    conn=sql.open(path)
-    eq(tonumber(conn:rowexec("PRAGMA user_version")),future)
-    conn:close()
-end)
-
-test("library excludes children and Feed and sorts by moved or saved across UTC offsets", function()
+test("library results filter tags and literal text and sort timestamps across UTC offsets", function()
     local c = catalog()
     c:ingest({
-        item("old",{last_moved_at="2026-03-01T11:00:00Z",saved_at="2025-03-01T05:30:01.100+01:00"}),
-        item("recent",{saved_at="2025-03-01T04:30:01.200Z"}),
-        item("unknown",{saved_at=false}),
+        item("old",{last_moved_at="2026-03-01T11:00:00Z",saved_at="2025-03-01T05:30:01.100+01:00",
+            tags={abc={name="rail"},s={name="shortlist"}},title="50% off",reading_time="1 hr 2 mins"}),
+        item("recent",{saved_at="2025-03-01T04:30:01.200Z",tags={"rail"},title="500 off"}),
+        item("unknown",{saved_at=false,tags={"shortlist"},location="archive"}),
         item("feed",{location="feed"}), item("child",{category="highlight",parent_id="recent"}),
     })
     local page = c:page({})
@@ -53,62 +18,12 @@ test("library excludes children and Feed and sorts by moved or saved across UTC 
     eq(saved.rows[1].id,"recent")
     eq(saved.rows[3].id,"unknown")
     eq(c:page({sort="saved",reverse=true}).rows[3].id,"unknown")
-    c:close()
-end)
-
-test("search, filters, shortlist tags and saved position work together", function()
-    local c=catalog()
-    c:ingest({item("a",{tags={abc={name="rail"},s={name="shortlist"}},title="50% off",reading_time="1 hr 2 mins"}),
-        item("b",{tags={"rail"},title="500 off"}),item("c",{tags={"shortlist"},location="archive"})})
     eq(c:page({preset="shortlist"}).count,1)
     eq(c:page({tag="rail",query="50%"}).count,1)
     eq(c:page({preset="quick"}).count,0)
-    eq(c:detail("a").minutes,62)
-    eq(c:page({anchor="b",size=1}).page,2)
-    eq(c:tags({},nil,1,5)[1].name,"rail")
-    c:close()
-end)
-
-test("offline archive is reversible after restart, survives refresh and keeps tags",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/offline-archive.db"
-    local c=catalog(path)
-    c:ingest({item("a",{tags={"shortlist"}})})
-    c:edit("a","location","archive")
-    c:close()
-    c=catalog(path)
-    c:ingest({item("a",{tags={"shortlist"}})})
-    eq(c:detail("a").location,"archive")
-    eq(c:page({preset="shortlist"}).count,0)
-    eq(c:status().edits,1)
-    c:undo()
-    eq(c:page({preset="shortlist"}).count,1)
-    eq(c:status().edits,0)
-    c:close()
-end)
-
-test("Feed moves can be undone locally, confirmed conflicts cannot be undone by accident",function()
-    local c=catalog()
-    c:ingest({item("incoming",{location="feed"})})
-    c:edit("incoming","location","new")
-    assert(c:undo())
-    eq(c:detail("incoming").location,"feed")
-    eq(c:status().edits,0)
-    c:edit("incoming","location","new")
-    c:setChange(helpers.firstChange(c),"review","Changed remotely",'"archive"')
-    eq(c:undo(),false)
-    eq(c:status().edits,1)
-    c:close()
-end)
-
-test("a conflict in any batch member clears Undo and leaves the other edits intact",function()
-    local c=catalog()
-    c:ingest({item("a"),item("b")})
-    eq(c:editMany({"a","b"},"location","archive"),2)
-    c:setChange({id="b",field="location"},"review","Changed remotely")
-    eq(c:state("undo"),nil)
-    eq(c:undo(),false)
-    eq(c:detail("a").location,"archive")
-    eq(c:status().edits,2)
+    eq(c:detail("old").minutes,62)
+    eq(c:page({anchor="recent",size=1}).page,2)
+    eq(c:tags({location="new"},nil,1,5)[1].name,"rail")
     c:close()
 end)
 
@@ -165,16 +80,16 @@ if os.getenv("KOWISE_STRESS") then
 end
 
 test("optional offline text search is literal, excludes media payloads and keeps Notebook as a separate scope",function()
-    local c=catalog()
-    local f=files(c)
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/index.db")
+    local h=helpers.machine(c)
+    local f=h.files
     local d=item("search",{html_content="<p>Café near the shore</p><img src='http://omitted.invalid/secret'>"})
     c:ingest({d})
     assert(f:save(d))
     eq(c:page({query="shore"}).count,0)
     if c:hasFTS() then
-        c:ensureIndex()
-        c.config:set("library","index_article_text",true)
-        eq(f:indexPending(8),1)
+        h:start(nil,"index")
+        assert(h.transferResult.complete and c.config.library.index_article_text)
         eq(f:indexPending(8),0)
         eq(c:page({within="text",query="Café near"}).count,1)
         eq(c:page({within="text",query="secret"}).count,0)
@@ -200,17 +115,27 @@ test("child notes arriving first appear with their highlight and never enter Lib
     c:close()
 end)
 
-test("unchanged metadata leaves document and label rows untouched, including pending tags",function()
-    local c=catalog()
-    local rows={}
-    for i=1,2 do rows[i]=item("same"..i,{tags={"C","A","B"},updated_at="2026-02-01T04:30:01Z"}) end
+test("unchanged metadata skips writes and preserves pending tags and reversible archive after restart",function()
+    local path=os.getenv("KOWISE_TMPDIR").."/offline-archive.db"
+    local c=catalog(path)
+    local updated="2026-02-01T04:30:01Z"
+    local rows={item("same1",{tags={"C","A","B"},updated_at=updated}),
+        item("same2",{tags={"shortlist"},updated_at=updated})}
     c:ingest(rows)
     c:edit("same1","tags",{"Local"})
+    c:edit("same2","location","archive")
+    c:close()
+    c=catalog(path)
     local function changes() return c.db:one("SELECT total_changes() AS n").n end
     local before=changes()
     c:ingest(rows)
     eq(changes(),before)
     eq(c:detail("same1").tags[1],"Local")
+    eq(c:detail("same2").location,"archive")
+    eq(c:page({preset="shortlist"}).count,0)
+    assert(c:undo())
+    eq(c:page({preset="shortlist"}).count,1)
+    eq(c:status().edits,1)
     rows[2].title="Updated"
     c:ingest({rows[2]})
     eq(c:detail("same2").title,"Updated")

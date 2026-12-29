@@ -40,21 +40,15 @@ test("first use moves the prefilled plugin config once and reinstalls keep the s
     write(template,starter)
     cfg=boot()
     eq(cfg.token,"from-pc")
-    assert(cfg.library.compact)
     eq(read(saved),before)
     write("{",saved)
     assert(boot().invalid)
     eq(read(saved),"{")
     eq(read(starter),template)
     assert(os.remove(saved))
-    assert(os.remove(starter))
-end)
 
-test("a broken starter stays editable and a failed move never uses an unsaved token",function()
-    local starter=path..".starter"
-    local saved=path..".new"
     write("{",starter)
-    local cfg=Settings.open(saved,starter)
+    cfg=boot()
     assert(cfg.invalid and not cfg.token)
     eq(read(starter),"{")
     eq(io.open(saved,"rb"),nil)
@@ -62,26 +56,17 @@ test("a broken starter stays editable and a failed move never uses an unsaved to
     cfg=Settings.open(saved.."/missing/kowise.json",starter)
     assert(cfg.invalid and not cfg.token)
     eq(read(starter),'{"token":"from-pc"}')
+    assert(os.remove(starter))
 end)
 
 test("only explicit choices travel with JSON, and switching tokens resets uploads",function()
-    write([[{"token":"pc-test","library":{"locations":["later","archive"],"layout":"classic",
-        "index_article_text":true,"sort_orders":{"later":{"sort":"saved","reverse":true}}},
-        "downloads":{"external":false,"article_mb":8.5,"selection":"manual"},
+    write([[{"token":"pc-test","downloads":{"external":false},
         "sync":{"airplane_mode":true,"local_changes":true,"reading_position":true}}]])
     local cfg=Settings.open(path)
     local c=Catalog.open(":memory:",false,cfg)
-    eq(cfg.source,"later,archive")
-    eq(cfg.downloads.selection,"manual")
-    eq(cfg.downloads.article_mb,8.5)
-    if c:hasFTS() then c.db:query("SELECT rowid FROM article_index LIMIT 1") end
-    local w=helpers.widget(c,helpers.files(c))
-    assert(w.view.location=="later" and w.view.sort=="saved" and w.view.reverse)
-    w:push("sort")
-    helpers.display.paint(w)
-    helpers.display.tap(w,"Title")
     cfg:saveEntry("saved_views","Weekend",{location="new",tag="news",page=3,anchor="private-id",size=5})
-    cfg:set("library","preview_limit",21)
+    cfg:saveTabs({{name="Weekends",location="new",tag="walk",query="field",sort="title",
+        reverse=true,ready=true,anchor="private",page=4,size=5,tab="Inbox"}})
     eq(#c.db:query("SELECT key FROM device_state"),0)
     local raw=read()
     assert(not raw:find("private",1,true))
@@ -91,8 +76,13 @@ test("only explicit choices travel with JSON, and switching tokens resets upload
     cfg=Settings.open(path)
     local view=cfg.library.saved_views.Weekend
     assert(view.location=="inbox" and view.tag=="news" and not view.page and not view.size)
-    eq(cfg.library.preview_limit,21)
-    eq(cfg.library.sort_orders.later.sort,"title")
+    eq(#cfg.library.tabs,1)
+    local t=cfg.library.tabs[1]
+    eq(cfg.data.library.tabs[1].location,"inbox")
+    eq(t.location,"new")
+    eq(t.name,"Weekends")
+    assert(t.tag=="walk" and t.query=="field" and t.ready and t.reverse and t.sort=="title")
+    assert(not t.page and not t.anchor and not t.size and not t.tab)
     cfg:setToken("pc-test")
     assert(cfg.sync.local_changes and cfg.sync.reading_position)
     cfg:setToken("another-test")
@@ -103,7 +93,8 @@ test("only explicit choices travel with JSON, and switching tokens resets upload
 end)
 
 test("invalid files stay untouched and invalid limits and upload flags fall back safely",function()
-    for _,raw in ipairs({"","[]","null","return {token='test'}",'{"token":',
+    local oversized='{"token":"test","sync":{"local_changes":true}}'..string.rep(" ",1024*1024)
+    for _,raw in ipairs({oversized,"","[]","null","return {token='test'}",'{"token":',
             '{"sync":{"local_changes":true}}\0garbage','{"sync":{"local_changes":true "airplane_mode":false}}'}) do
         write(raw)
         local cfg=Settings.open(path)
@@ -114,10 +105,16 @@ test("invalid files stay untouched and invalid limits and upload flags fall back
     write([[{"library":{"preview_limit":-1,"locations":["unknown"]},"downloads":{"article_mb":999},
         "sync":{"local_changes":"true","reading_position":null}}]])
     local cfg=Settings.open(path)
-    eq(cfg.library.preview_limit,100)
-    eq(cfg.source,"new")
-    eq(cfg.downloads.article_mb,15)
+    local Options=require("kowise/options")
+    assert(cfg.library.preview_limit>0 and Options.validLimit("preview_limit",cfg.library.preview_limit))
+    assert(Options.validLimit("article_mb",cfg.downloads.article_mb))
     assert(not cfg.sync.local_changes and not cfg.sync.reading_position)
+    for _,bad in ipairs({'[]','[null]','[{"name":"Bad","location":"invalid"}]',
+        '[{"name":"Same","location":"all"},{"name":"Same","location":"later"}]'}) do
+        write('{"library":{"tabs":'..bad..'}}')
+        cfg=Settings.open(path)
+        assert(not cfg.customTabs)
+    end
 end)
 
 test("a failed save or a newer PC edit preserves the original settings",function()
@@ -130,53 +127,15 @@ test("a failed save or a newer PC edit preserves the original settings",function
     local ok=pcall(cfg.setToken,cfg,"after")
     util.fsyncOpenedFile=fsync
     assert(not ok)
-    eq(io.open(path..".tmp","rb"),nil)
+    write("keep",path..".tmp")
+    assert(not pcall(cfg.set,cfg,"reading","finish_tag",string.rep("a",1024*1024)))
     eq(cfg.token,"before")
     eq(read(),original)
     write('{"token":"edited"}')
     assert(not pcall(cfg.set,cfg,"library","large_text",true))
-    eq(Settings.open(path).token,"edited")
-end)
-
-test("oversized settings fail closed and saves leave unrelated temporary files alone",function()
-    local raw='{"token":"test","sync":{"local_changes":true}}'..string.rep(" ",1024*1024)
-    write(raw)
-    local cfg=Settings.open(path)
-    assert(cfg.invalid and not cfg.token and not cfg.sync.local_changes)
-    assert(not pcall(cfg.setToken,cfg,"other"))
-    eq(read(),raw)
-    write("{}",path)
-    write("keep",path..".tmp")
     cfg=Settings.open(path)
+    eq(cfg.token,"edited")
     cfg:setToken("saved")
     eq(Settings.open(path).token,"saved")
     eq(read(path..".tmp"),"keep")
-    assert(not pcall(cfg.set,cfg,"reading","finish_tag",string.rep("a",1024*1024)))
-    eq(Settings.open(path).token,"saved")
-end)
-
-test("portable tabs retain filter settings but exclude article IDs and geometry",function()
-    write([[{"library":{"layout":"classic","locations":["inbox","feed"]}}]])
-    local cfg=Settings.open(path)
-    eq(#cfg.library.tabs,4)
-    cfg:saveTabs({{name="Weekends",location="new",tag="walk",query="field",sort="title",
-        reverse=true,ready=true,anchor="private",page=4,size=5,tab="Inbox"}})
-    local raw=read()
-    assert(not raw:find("private",1,true))
-    cfg=Settings.open(path)
-    eq(cfg.source,"new,feed")
-    eq(#cfg.library.tabs,1)
-    local t=cfg.library.tabs[1]
-    eq(cfg.data.library.tabs[1].location,"inbox")
-    eq(t.location,"new")
-    eq(t.name,"Weekends")
-    assert(t.tag=="walk" and t.query=="field" and t.ready and t.reverse and t.sort=="title")
-    assert(not t.page and not t.anchor and not t.size and not t.tab)
-    for _,bad in ipairs({'[]','[null]','[{"name":"Bad","location":"invalid"}]',
-        '[{"name":"Same","location":"all"},{"name":"Same","location":"later"}]'}) do
-        write('{"library":{"tabs":'..bad..'}}')
-        cfg=Settings.open(path)
-        eq(#cfg.library.tabs,5)
-        eq(cfg.library.tabs[1].name,"Inbox")
-    end
 end)

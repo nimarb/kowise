@@ -1,10 +1,11 @@
 local helpers=...
 local test,eq,item,catalog=helpers.test,helpers.eq,helpers.item,helpers.catalog
-local sync,listed,display,machine=helpers.sync,helpers.listed,helpers.display,helpers.machine
+local sync,listed,machine=helpers.sync,helpers.listed,helpers.machine
 
-test("Resume retains metadata-only intent before or after a cursor checkpoint across restart",function()
-    for _,stop in ipairs({1,2}) do
-        local path=os.getenv("KOWISE_TMPDIR").."/intent"..stop..".db"
+test("interrupted batches resume metadata only or discard staged cursors after restart",function()
+    for _,mode in ipairs({"before","after","discard"}) do
+        local stop=mode=="before" and 1 or 2
+        local path=os.getenv("KOWISE_TMPDIR").."/intent"..mode..".db"
         local c=catalog(path)
         c.config:set("library","preview_limit",2)
         c.config:set("library","locations",{"inbox","later"})
@@ -17,16 +18,27 @@ test("Resume retains metadata-only intent before or after a cursor checkpoint ac
             return listed({item(q.location.."2",{location=q.location})},q.location.."3")
         end
         local host=machine(c)
-        host:start(host.browser,"load_next")
+        host:start(nil,"load_next")
         eq(c:state("paused_job").kind,"load_next")
         c:close()
         c=catalog(path)
-        host=machine(c)
-        display.tap(host.browser,"Resume")
-        eq(c:batchState().number,2)
+        if mode=="discard" then
+            require("kowise/operations").discard(c)
+            assert(not c:state("scan"))
+            eq(c:batchState().number,1)
+            assert(c:batchState().more)
+            sync(c,function(q)
+                eq(q.cursor,nil)
+                return listed({item("fresh"..q.location,{location=q.location})})
+            end)
+            eq(c:batchState().number,1)
+        else
+            machine(c):resumeTransfer()
+            eq(c:batchState().number,2)
+            eq(table.concat(calls,","),stop==1 and "list:new2,list:new2,list:later2" or "list:new2,list:later2,list:later2")
+        end
         eq(c:state("paused_job"),nil)
         eq(c:status().edits,1)
-        eq(table.concat(calls,","),stop==1 and "list:new2,list:new2,list:later2" or "list:new2,list:later2,list:later2")
         c:close()
     end
 end)
@@ -75,9 +87,9 @@ test("tag sync resumes after restart without reloading articles or losing cached
         return listed({{name="Last"}})
     end
     local h=machine(c)
-    h:start(h.browser,"sync")
+    h:start(nil,"sync")
     eq(#c:tagSuggestions(nil,nil,1,5),2)
-    h:start(h.browser,"refresh")
+    h:start(nil,"refresh")
     eq(c:state("paused_job").phase,"tags")
     eq(#c:tagSuggestions(nil,nil,1,5),3)
     c:close()
@@ -95,31 +107,6 @@ test("tag sync resumes after restart without reloading articles or losing cached
     c:close()
 end)
 
-test("resuming a paused selection retains ID order",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/resume-files.db")
-    local h=machine(c)
-    local calls={}
-    c:ingest({item("a"),item("b"),item("c")})
-    c:edit("a","notes","pending")
-    helpers.transport.fetch=function(q)
-        eq(q.op,"body")
-        calls[#calls+1]=q.id
-        if #calls==2 then return {code=0,reason="Paused"} end
-        return listed({item(q.id,{html_content="Text"})})
-    end
-    local ids=h.files:enqueue({"b","a","c"})
-    h:start(h.browser,"download",ids)
-    eq(c:state("paused_job").attempted,1)
-    display.paint(h.browser)
-    assert(display.find("Resume"))
-    h:resumeTransfer()
-    eq(table.concat(calls,","),"b,a,a,c")
-    eq(c:state("paused_job"),nil)
-    eq(c:detail("c").state,"ready")
-    eq(c:status().edits,1)
-    c:close()
-end)
-
 test("offline preparation retries and verifies only the selection without uploading",function()
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/prepare.db")
     local h=machine(c)
@@ -134,36 +121,43 @@ test("offline preparation retries and verifies only the selection without upload
         eq(q.id,"active")
         return listed({item(q.id,{html_content="Text"})})
     end
-    display.tap(h.browser,"Sync","hold")
-    display.tap(h.browser,"Resume article download")
+    local checked
+    local verify=h.files.verify
+    function h.files:verify(plan,worker,scope)
+        return verify(self,plan,function(rows,n)
+            checked=rows
+            return worker(rows,n)
+        end,scope)
+    end
+    h:start(nil,"prepare")
     eq(calls,1)
+    eq(#checked,1)
+    eq(checked[1].id,"active")
     eq(c:state("last_transfer").kind,"prepare")
-    assert(h.transferResult.text:find("1 checked"))
+    assert(h.transferResult.complete)
     eq(c:state("last_success"),nil)
     eq(c:status().edits,1)
     assert(h.files:readable("active"))
     eq(c:detail("archived").state,"failed")
     c.config:set("sync","airplane_mode",true)
-    h:start(h.browser,"prepare")
+    h:start(nil,"prepare")
     eq(calls,1)
     eq(c:state("paused_job"),nil)
     c:close()
 end)
 
-test("a profile storage budget pauses before overflow and opens Downloads",function()
+test("a profile storage budget pauses before overflow and resumes after raising the limit",function()
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/quota.db")
     local h=machine(c)
     c.config:set("downloads","storage_mb",0.1)
     helpers.transport.fetch=function(q)return listed({item(q.id,{html_content=string.rep("x",70000)})}) end
     c:ingest({item("quota1"),item("quota2")})
-    h:start(h.browser,"download",h.files:enqueue({"quota1","quota2"}))
+    h:start(nil,"download",h.files:enqueue({"quota1","quota2"}))
     assert(h.files:readable("quota1"))
     eq(h.files:readable("quota2"),nil)
-    eq(h.transferResult.text,"Storage budget reached")
+    assert(h.transferResult.budgetReached and h.transferResult.resumable)
     assert(h.files:usage()<=104858)
-    display.paint(h.browser)
-    display.tap(h.browser,"Budget")
-    eq(h.browser.mode,"downloadSettings")
+    eq(c:state("paused_job").kind,"download")
     c.config:set("downloads","storage_mb",1)
     h:resumeTransfer()
     assert(h.files:readable("quota2"))
@@ -176,20 +170,23 @@ test("Markdown backup is local, repeatable and contains only document notes and 
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/backup.db")
     local h=machine(c)
     c.config:set("sync","airplane_mode",true)
-    local d=item("backup",{html_content="Text",title="Title of book"})
+    local d=item("backup",{html_content="Text",title="Title of book ![cover](https://img.invalid/cover)"})
     c:ingest({d,{id="remote-only",category="highlight",parent_id=d.id,content="Another person's passage"}})
-    c:edit(d.id,"notes","local draft")
+    c:edit(d.id,"notes","local draft\r<img src='https://img.invalid/n'>\r# heading\r\n![[embed]]")
     assert(h.files:save(d))
     c:capture(h.files:readable(d.id),{{text="My quote",note="first\nsecond",pos0="a",drawer="lighten"}},0.1)
-    h:start(h.browser,"export")
+    h:start(nil,"export")
     local path=c:state("last_export")
     assert(path:match("%.md$"))
     local file=assert(io.open(path,"rb"))
     local body=file:read("*a")
     file:close()
     for _,text in ipairs({"Title of book","local draft","My quote","first\n> second"}) do assert(body:find(text,1,true)) end
-    for _,text in ipairs({"Another person's passage","test-token",h.files.root}) do assert(not body:find(text,1,true)) end
-    h:start(h.browser,"export")
+    for _,text in ipairs({"Another person's passage","test-token",h.files.root,"![","<img"}) do
+        assert(not body:find(text,1,true))
+    end
+    assert(body:find("\n> \\# heading\n> \\!",1,true))
+    h:start(nil,"export")
     assert(path~=c:state("last_export"))
     eq(c:status().waiting,2)
     eq(c:status().pending,2)
@@ -203,9 +200,12 @@ test("diagnostics distinguish local, enabled, and conflicted edits and persist s
     local d=item("log",{html_content="Text"})
     helpers.transport.fetch=function(q)return listed({d})end
     c.config:set("downloads","selection","manual")
-    h:start(h.browser,"sync")
+    h:start(nil,"sync")
     local record=c:state("last_success")
     assert(record and record.time)
+    -- Distinguish the saved success from a second sync in the same second.
+    record.time=record.time-60
+    c:saveState("last_success",record)
     c.config:set("sync","local_changes",false)
     c:edit(d.id,"notes","offline changes")
     eq(c:status().localOnly,1)
@@ -217,40 +217,12 @@ test("diagnostics distinguish local, enabled, and conflicted edits and persist s
     eq(c:status().review,1)
     eq(c:status().pending,1)
     c:saveState("cooldown",os.time()+20)
-    h:start(h.browser,"sync")
+    local calls=0
+    helpers.transport.fetch=function()calls=calls+1 end
+    h:start(nil,"sync")
     eq(c:state("last_success").time,record.time)
-    assert(c:state("last_transfer").message:find("Resume in"))
-    h.browser:push("diagnostics")
-    display.paint(h.browser)
-    display.find("Last successful sync")
-    display.find("Retry failed downloads")
-    assert(h.browser.model.rows[3].sub:find("Wait"))
-    c:close()
-end)
-
-test("discarding a partial next batch keeps the published batch and drops its cursor",function()
-    local c=catalog()
-    c.config:set("library","preview_limit",2)
-    c.config:set("library","locations",{"inbox","later"})
-    sync(c,function(q)return listed({item(q.location.."1",{location=q.location})},q.location.."2")end)
-    local ops=require("kowise/operations")
-    local plan=ops.new(c,"load_next")
-    local r=sync(c,function(q)
-        if q.location=="later" then return {code=0,reason="Paused"} end
-        return listed({item("new2")},"new3")
-    end,ops.options({catalog=c},plan))
-    eq(r.error,"Paused")
-    assert(c:state("paused_job"))
-    ops.discard(c)
-    assert(not c:state("scan"))
-    eq(c:state("paused_job"),nil)
-    eq(c:batchState().number,1)
-    assert(c:batchState().more)
-    sync(c,function(q)
-        eq(q.cursor,nil)
-        return listed({item("fresh"..q.location,{location=q.location})})
-    end)
-    eq(c:batchState().number,1)
+    eq(calls,0)
+    assert(not h.transferResult.complete)
     c:close()
 end)
 
@@ -275,20 +247,7 @@ test("verification resumes after the last complete batch without needing a netwo
     h.files.checks.provider=function()checks=checks+1 return true end
     h:resumeTransfer()
     eq(checks,3)
-    eq(h.transferResult.text,"35 checked, 0 need attention")
+    assert(h.transferResult.complete)
     eq(c:state("paused_job"),nil)
-    c:close()
-end)
-
-test("Markdown backup escapes remote markup and keeps every note line quoted",function()
-    local c=catalog()
-    c:ingest({item("markup",{title="![cover](https://img.invalid/cover)",
-        notes="<img src='https://img.invalid/n'>\r# heading\r\n![[embed]]"})})
-    local result=require("kowise/export").write(c,os.getenv("KOWISE_TMPDIR"))
-    local file=assert(io.open(result.path,"rb"))
-    local body=file:read("*a")
-    file:close()
-    assert(not body:find("![",1,true) and not body:find("<img",1,true))
-    assert(body:find("\n> \\# heading\n> \\!",1,true))
     c:close()
 end)

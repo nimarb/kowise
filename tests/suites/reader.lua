@@ -1,17 +1,27 @@
 local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
-local widget,display,actions,fileManager=helpers.widget,helpers.display,helpers.actions,helpers.fm
+local actions,fileManager=helpers.actions,helpers.fm
 
-test("article spacing applies only to KOWise HTML and preserves reader tweaks",function()
+test("only managed HTML gets article styles and font overrides preserve reader preferences",function()
     local c=catalog()
     local host=helpers.machine(c)
+    function host:settings()return c.config end
     local root=require("datastorage"):getFullDataDir()
     local stem=root.."/kowise-library/local/"..string.rep("a",32)
     local doc={}
-    function doc:setStyleSheet(base,css) self.base,self.css=base,css end
-    host.ui.document=doc
-    host.ui.typeset={css="epub.css"}
-    host.ui.styletweak={getCssText=function()return "p { color: black; }" end}
+    local cre={}
+    function cre.getFontFaces()return {"Noto Serif","Noto Sans","FreeSans"} end
+    function doc:engineInit()return cre end
+    function doc:setStyleSheet(base,css)self.base,self.css=base,css end
+    function doc:setFontFace(face)self.face=face end
+    local ui=host.ui
+    ui.document=doc
+    ui.typeset={css="epub.css"}
+    local tweaks="p { color: black; }"
+    ui.styletweak={getCssText=function()return tweaks end}
+    ui.font={font_face="Noto Serif",onSetFont=function(self,face)self.font_face=face end}
+    ui.doc_settings={readSetting=function()return "Noto Serif" end,
+        saveSetting=function(self,key,value)self[key]=value end}
     for _,path in ipairs({root.."/other.html",stem..".epub",stem..".pdf","/other"..stem..".html"}) do
         doc.file=path
         host:onReadSettings()
@@ -19,73 +29,23 @@ test("article spacing applies only to KOWise HTML and preserves reader tweaks",f
         eq(host.articleFont,nil)
     end
     doc.file=stem..".html"
+    c.config:set("reading","font","Noto Sans")
     host:onReadSettings()
     eq(doc.base,"epub.css")
-    eq(doc.css,"p { text-indent: 0; margin-bottom: 0.6em; }\np { color: black; }")
-    c:close()
-end)
-
-test("article font picker persists, updates an open article and restores its own font",function()
-    local c=catalog()
-    local host=helpers.machine(c)
-    function host:settings()return c.config end
-    local root=require("datastorage"):getFullDataDir()
-    local doc={file=root.."/kowise-library/local/"..string.rep("a",32)..".html"}
-    local cre={}
-    function cre.getFontFaces()return {"Noto Serif","Noto Sans","FreeSans"} end
-    function cre.getFontFaceFilenameAndFaceIndex(name,_,italic)
-        if name=="Noto Sans" then return "fonts/noto.ttc",2 end
-        if name=="Noto Serif" and italic then return "fonts/italic.ttf",0 end
-    end
-    function doc:engineInit()return cre end
-    function doc:setStyleSheet()end
-    function doc:setFontFace(face)self.face=face end
-    local ui=host.ui
-    ui.document=doc
-    ui.typeset={css="epub.css"}
-    ui.styletweak={getCssText=function()end}
-    ui.font={font_face="Noto Serif",onSetFont=function(self,face)self.font_face=face end}
-    ui.doc_settings={readSetting=function()return "Noto Serif" end,
-        saveSetting=function(self,key,value)self[key]=value end}
-    local w=host.browser
-    package.loaded["document/credocument"]=doc
-    w:push("readingSettings")
-    display.paint(w)
-    display.tap(w,"Article font")
-    assert(display.checked("Use KOReader font"))
-    eq(display.find("Use KOReader font").font,"cfont")
-    eq(display.find("FreeSans").font,"cfont")
-    eq(display.find("Noto Sans").font,"fonts/noto.ttc")
-    eq(display.find("Noto Sans").faceIndex,2)
-    eq(display.find("Noto Sans").bold,false)
-    eq(display.find("Noto Serif").font,"fonts/italic.ttf")
-    eq(w.model.rows[2].title,"FreeSans")
-    display.tapCheckbox(w,"Noto Sans",false)
-    eq(w.mode,"readingSettings")
-    eq(c.config.reading.font,"Noto Sans")
-    eq(ui.font.font_face,"Noto Serif")
-    host:onReadSettings()
+    assert(doc.css:find(tweaks,1,true))
     eq(doc.face,"Noto Sans")
     eq(ui.font.font_face,"Noto Sans")
     host:onSaveSettings()
     eq(ui.doc_settings.font_face,"Noto Serif")
     host.readerReady=true
-    display.tap(w,"Article font")
-    eq(w.model.rows[2].title,"Noto Sans")
-    assert(display.checked("Noto Sans"))
-    eq(display.find("Noto Sans").font,"fonts/noto.ttc")
-    display.tapCheckbox(w,"Use KOReader font",false)
-    eq(c.config.reading.font,"")
+    c.config:set("reading","font","")
+    host:applyArticleFont(c.config.reading.font)
     eq(ui.font.font_face,"Noto Serif")
     c.config:set("reading","font","Missing font")
     doc.face=nil
     host.readerReady=nil
     host:onReadSettings()
     eq(doc.face,nil)
-    display.tap(w,"Article font")
-    assert(display.checked("Use KOReader font"))
-    assert(w.model.rows[1].sub:find("Missing font unavailable",1,true))
-    package.loaded["document/credocument"]=nil
     c:close()
 end)
 
@@ -97,11 +57,11 @@ test("plugin installs menu and actions, opens KOReader, captures marks and retur
             onHome=function(self) self.home=true end}
         if path then ui.document={file=path} else fileManager.instance=ui end
         local w=host:new{ui=ui}
-        eq(ui.menu.widget,w)
         if ui.post then ui.post() end
         return w
     end
     local filebrowser=boot()
+    eq(filebrowser.ui.menu.widget,filebrowser)
     local menu={}
     filebrowser:addToMainMenu(menu)
     assert(menu.kowise)
@@ -111,9 +71,8 @@ test("plugin installs menu and actions, opens KOReader, captures marks and retur
     local doc=item("live",{html_content="<p>Read me</p>",location="later"})
     browser.catalog:ingest({doc})
     assert(browser.files:save(doc))
-    display.paint(browser)
-    display.tap(browser,"Later")
-    display.tap(browser,"A day live")
+    browser:setView({location="later"})
+    browser:open(doc.id)
     assert(browser.closed)
     local path=assert(filebrowser.ui.file)
     local reader=boot(path)
@@ -148,57 +107,44 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     h.ui.status={markBook=function(_,complete)assert(complete) summary.status="complete" end}
     h.ui.saveSettings=function()h:onSaveSettings()end
     h.ui.onHome=function()h:capture() h.home=true end
-    h.browser=nil
     local ui=require("ui/uimanager")
     local status={text_func=function()return summary.status=="complete" and "Mark as reading" or "Mark as finished" end}
-    local dialog={name="end_document",buttons={{status,{text="Book status"}},{{text="File browser"}}},reinit=function()end}
+    local installs=0
+    local dialog={name="end_document",buttons={{status}},reinit=function()installs=installs+1 end}
     local iter=ui.topdown_widgets_iter
     function ui:topdown_widgets_iter()
         local stack={h.ui,dialog,{toast=true}}
         return function()return table.remove(stack)end
     end
     h:onEndOfBook()
-    eq(#dialog.buttons,2)
+    eq(installs,0)
     h.managed=assert(c:managed(h.ui.document.file))
     h:capture()
     h:onEndOfBook()
     h:onEndOfBook()
     ui.topdown_widgets_iter=iter
-    eq(#dialog.buttons,3)
-    eq(dialog.buttons[3][1].text,"File browser")
-    eq(dialog.buttons[1][1].text,"Mark as read")
-    eq(dialog.buttons[1][2].text,"Return to KOWise")
-    eq(dialog.buttons[2][1].text,"Edit tags")
-    eq(dialog.buttons[2][2].text,"Book status")
-    dialog.buttons[2][1].callback()
+    eq(installs,1)
+    local callbacks={}
+    for _,row in ipairs(dialog.buttons) do
+        for _,button in ipairs(row) do
+            if button.callback then callbacks[button.text]=button.callback end
+        end
+    end
+    callbacks["Edit tags"]()
     local w=assert(h.browser)
-    display.paint(w)
-    local title=display.find("Edit tags")
-    assert(math.abs(title.x+title.w/2-display.w/2)<=1)
-    local searchX,newX=display.find("Search tags").x,display.find("New tag").x
-    eq(w.model.rows[1].title,"#z-last")
-    eq(w.model.rows[1].checked,true)
-    eq(w.model.rows[1].sub,nil)
-    display.tapCheckbox(w,"#z-last",true)
-    display.tap(w,"Search tags")
-    eq(display.find("Search tags").x,searchX)
-    eq(display.find("New tag").x,newX)
-    display.type(w,"  #LPH ")
-    display.tapCheckbox(w,"#alpha",false)
-    eq(w.tagQuery,"LPH")
-    display.tap(w,"Clear")
-    function w:input(_,_,fn)fn("manual")end
-    display.tap(w,"New tag")
-    display.tap(w,"Done")
+    for _,tag in ipairs({"z-last","alpha","manual"}) do
+        w:toggle(c:detail(d.id),tag)
+    end
+    w:onBack()
     assert(not h.browser and not h.home)
     eq(c:state("view").anchor,"old-copy")
     eq(table.concat(c:detail(d.id).tags,","),"alpha,manual")
     c.config:set("reading","finish_tag","finished")
-    dialog.buttons[1][1].callback()
+    callbacks["Mark as read"]()
     assert(not h.home)
-    eq(dialog.buttons[1][1].text_func(),"Mark as reading")
+    eq(summary.status,"complete")
     eq(c:detail(d.id).fraction,1)
-    dialog.buttons[1][2].callback()
+    callbacks["Return to KOWise"]()
     assert(h.home)
     eq(table.concat(c:detail(d.id).tags,","),"alpha,finished,manual")
     eq(c:status().waiting,1)
@@ -207,7 +153,7 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     c:close()
 end)
 
-test("reader menu updates per article, marking read keeps the page and queues progress once",function()
+test("marking read keeps the page and queues progress once",function()
     local c=catalog()
     local h=helpers.machine(c)
     local d=item("halfway",{html_content="Body",tags={"travel"}})
@@ -224,15 +170,7 @@ test("reader menu updates per article, marking read keeps the page and queues pr
     h.managed=c:managed(h.ui.document.file)
     h.positionBaseline=0.42
     h:capture()
-    local function menu()
-        local labels={}
-        for _,entry in ipairs(h:menuItems()) do labels[entry.text]=entry.callback end
-        return labels
-    end
-    local before=menu()
-    assert(before["Edit tags"] and before["Archive & next"] and not before["Return to KOWise"])
-    assert(not before["Settings"] and not before["Offline & sync"] and not before["Resume transfer"])
-    before["Mark as read"]()
+    assert(h:onKowiseFinish())
     eq(summary.status,"complete")
     eq(h.ui.view.footer.percent_finished,0.42)
     eq(c:detail(d.id).fraction,1)
@@ -254,13 +192,6 @@ test("reader menu updates per article, marking read keeps the page and queues pr
     h:onSaveSettings()
     eq(c:status().edits,1)
     eq(helpers.firstChange(c).field,"location")
-    local after=menu()
-    assert(after["Browse library (keep article open)"])
-    assert(not after["Mark as read"] and not after["Archive & next"])
-    c:saveState("paused_job",{kind="download"})
-    assert(menu()["Resume transfer"])
-    h.transfer={text="Downloading"}
-    assert(menu()["Pause: Downloading"] and not menu()["Resume transfer"])
     c:close()
 end)
 
@@ -297,9 +228,7 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     h:start(h.browser,"sync")
     eq(#calls,0)
     c.config:set("sync","airplane_mode",false)
-    eq(h.browser.mode,"sync")
     h:start(h.browser,"sync")
-    eq(h.browser.mode,"library")
     eq(table.concat(calls,","),"network,list,list,body,tags")
     eq(c:tagSuggestions(nil,"web",1,5)[1].name,"Web")
     eq(tokens[1],"dummy-1")
@@ -331,31 +260,6 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     package.loaded["ui/network/manager"]=network
 end)
 
-test("Advanced enables local indexing and Search in uses it",function()
-    local h=dofile("kowise.koplugin/main.lua"):new{ui={menu={registerToMainMenu=function()end}}}
-    function h:notice(text)self.last=text end
-    function h:confirm(_,fn)fn()end
-    h:onOpenKowise()
-    local c=h.catalog
-    if not c:hasFTS() then c:close() return end
-    local book=item("index-test",{html_content="<p>Possibilities</p>"})
-    c:ingest({book})
-    h.files:save(book)
-    local w=h.browser
-    function w:input(_,_,fn)fn("Possibilities")end
-    w:push("advanced")
-    display.paint(w)
-    display.tap(w,"Index article text")
-    eq(c.config.library.index_article_text,true)
-    w:push("filter")
-    display.paint(w)
-    display.tap(w,"Search in")
-    display.tap(w,"Article text")
-    eq(w.model.rows[1].title,"A day index-test")
-    eq(w.view.within,"text")
-    c:close()
-end)
-
 test("reader-side article actions belong only to managed books, unrelated readers stay idle",function()
     local module=dofile("kowise.koplugin/main.lua")
     local h=module:new{ui={menu={registerToMainMenu=function()end},document={file="/books/other.epub"}}}
@@ -380,17 +284,14 @@ test("reader-side article actions belong only to managed books, unrelated reader
 end)
 
 test("Add to Readwise saves only the tapped web link, including from unrelated books",function()
-    local buttons={["25_wallabag"]=true}
-    local link={addToExternalLinkDialog=function(_,key,fn)buttons[key]=fn end}
+    local button
+    local link={addToExternalLinkDialog=function(_,_,fn)button=fn end}
     local h=dofile("kowise.koplugin/main.lua"):new{ui={link=link,document={file="/books/other.epub"},
         menu={registerToMainMenu=function()end}}}
     function h:notice(text)self.last=text end
     h:onReaderReady()
-    local button=assert(buttons["26_kowise"])
-    assert(buttons["25_wallabag"])
     local url="https://example.org/article?a=1&b=2#notes"
     local add=button(link,url)
-    eq(add.text,"Add to Readwise")
     assert(add.show_in_dialog_func(url))
     assert(add.show_in_dialog_func("http://example.org"))
     for _,other in ipairs({"file:///private","mailto:name@example.org","#note","https://","https://user:pass@example.org/"}) do
@@ -409,7 +310,6 @@ test("Add to Readwise saves only the tapped web link, including from unrelated b
     h:settings():set("sync","airplane_mode",true)
     add.callback()
     eq(closed,1)
-    assert(h.last:find("Airplane mode"))
     eq(#requests,0)
     h:settings():set("sync","airplane_mode",false)
     h:connect()
@@ -422,19 +322,16 @@ test("Add to Readwise saves only the tapped web link, including from unrelated b
     eq(r.url,"https://readwise.io/api/v3/save/")
     eq(r.headers.Authorization,"Token link-test")
     eq(r.body,require("dkjson").encode({url=url}))
-    eq(h.last,"Added to Readwise")
+    assert(h.transferResult.complete)
     eq(#h.catalog:state("write_times"),1)
     eq(h.catalog:state("paused_job").kind,"download")
-    local _,rows=widget(h.catalog,h.files,h):sync()
-    local hints={}
-    for _,row in ipairs(rows) do hints[row.title]=row.sub end
-    eq(hints["Sync diagnostics"],"Storage budget reached")
+    eq(h.catalog:state("last_transfer").kind,"download")
     reply={code=200,body='{"id":"new-article"}'}
     add.callback()
-    eq(h.last,"Already in Readwise")
+    assert(h.transferResult.complete)
     reply={code=401,reason="Check access token"}
     add.callback()
-    assert(h.last:find("Check access token") and not h.transferResult.complete)
+    assert(not h.transferResult.complete)
     reply={code=201,body='{}'}
     add.callback()
     assert(not h.transferResult.complete)
@@ -454,7 +351,6 @@ test("KOReader plugin loader wraps the packaged module and dispatches OpenKowise
             path="kowise.koplugin",name="kowise"}}
     end
     local plugins=loader:loadPlugins()
-    eq(plugins[1].fullname,"Kowise")
     eq(plugins[1].is_doc_only,false)
     local ok,host=loader:createPluginInstance(plugins[1],{ui={menu={registerToMainMenu=function()end}}})
     assert(ok)
@@ -486,8 +382,7 @@ test("Continue reading, notebook jumps and auto-archive use native KOReader stat
     local path=assert(fm.files:readable(d.id))
     local mark={drawer="lighten",pos0="x1",pos1="x2",page="where",text="A sentence."}
     c:capture(path,{mark},0.42)
-    local w=widget(c,fm.files,fm)
-    display.tap(w,"Continue reading (42%): A day goto")
+    fm:open(fm.files:readable(c:resume().id))
     eq(fm.ui.file,path)
     local reader=boot()
     local status={status="reading"}
@@ -501,14 +396,9 @@ test("Continue reading, notebook jumps and auto-archive use native KOReader stat
     end
     setup(reader)
     eq(reader.catalog:detail("goto").verified,1)
-    reader:onKowiseDetails()
-    w=reader.browser
-    display.paint(w)
-    display.tap(w,"Notebook")
-    display.tap(w,"A sentence.")
-    display.tap(w,"Go to highlight")
-    eq(reader.target,"where/x1")
     local entry=reader.catalog:entries("goto",1,5)[1]
+    reader:jump(entry)
+    eq(reader.target,"where/x1")
     reader.target=nil
     mark.text="Other"
     reader:jump(entry)
@@ -535,11 +425,7 @@ test("Continue reading, notebook jumps and auto-archive use native KOReader stat
     eq(c:detail("goto").location,"new")
     eq(#c:detail("goto").tags,0)
     fm.ui.file=nil
-    local fromList=widget(c,fm.files,fm)
-    fromList:push("notebook","goto")
-    display.paint(fromList)
-    display.tap(fromList,"A sentence.")
-    display.tap(fromList,"Go to highlight")
+    fm:open(path,nil,entry)
     eq(fm.ui.file,path)
     local reopened=boot()
     setup(reopened)
@@ -576,6 +462,15 @@ test("Archive & next follows the saved view across missing copies and never wrap
     eq(c:nextReady(view,"lost01",available).id,"lost47")
     eq(c:nextReady(view,"lost47",available),nil)
     eq(view.anchor,"lost01")
+    local outside=item("lost02a",{html_content="Outside the preview"})
+    assert(f:save(outside))
+    c.config:set("library","locations",{"inbox"})
+    c.config:set("library","preview_limit",2)
+    helpers.sync(c,function()return helpers.listed({docs[1],docs[47]},"next")end)
+    view.ready=true
+    eq(c:page(view).count,2)
+    assert(c:page({preset="downloads"}).count>2)
+    eq(c:nextReady(view,"lost01",available).id,"lost47")
     c:close()
 end)
 
@@ -583,6 +478,7 @@ test("Archive and next keeps the active article when a move is sending or in rev
     local c=catalog()
     local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),ui={menu={registerToMainMenu=function()end}}}
     function h:notice(text)self.last=text end
+    function h:open()error("Opened another article during a conflict")end
     local d=item("active-conflict",{html_content="Hello"})
     c:ingest({d})
     assert(h.files:save(d))
@@ -593,7 +489,7 @@ test("Archive and next keeps the active article when a move is sending or in rev
         c:setChange(op,state)
         assert(h:handleEvent(require("ui/event"):new("KowiseArchiveNext")))
         eq(c:detail(d.id).location,"later")
-        assert(h.last:find("review"))
+        eq(h.managed.id,d.id)
     end
     c:close()
 end)

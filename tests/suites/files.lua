@@ -1,30 +1,45 @@
 local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
-local sync,listed,widget,display,pdfResponse=helpers.sync,helpers.listed,helpers.widget,helpers.display,helpers.pdfResponse
+local sync,listed,pdfResponse=helpers.sync,helpers.listed,helpers.pdfResponse
+
+local function read(path)
+    local file=assert(io.open(path,"rb"))
+    local bytes=file:read("*a")
+    file:close()
+    return bytes
+end
 
 test("only safe article content becomes readable and archive keeps the original bytes",function()
     local c=catalog()
     local f=files(c)
-    c:ingest({item("e"),item("b")})
+    c:ingest({item("e")})
     local missing,why=f:save(item("e",{summary="not the body"}))
     assert(not missing and why)
     eq(c:detail("e").state,"failed")
     c.config:set("downloads","external",false)
-    c.config:set("reading","simplify_formatting",false)
-    local body=[[<h2 style="font-size:900px;color:red">Heading</h2>
-        <p>Some &amp; text</p><pre>code</pre><SCRIPT>x()</SCRIPT>
+    local body=[[<head><style>body{color:red}</style></head>
+        <h2 style="font-size:900px;color:red">Heading</h2>
+        <p>Some &amp; text</p><pre>code</pre><b>A</b><i>B</i><SCRIPT>x()</SCRIPT>
+        <small><font face="Georgia" color="pink">Words</font></small>
+        <a href="https://example.com">link</a>
         <img src="https://example.com/a"><a href="file:///tmp/other">hi</a>]]
-    local article=item("b",{html_content=body,image_url="https://example.com/cover"})
-    assert(f:save(article,function()error("unexpected external request")end))
-    local path=assert(f:readable("b"))
-    local h=assert(io.open(path))
-    local bytes=h:read("*a")
-    h:close()
-    assert(bytes:find("Some &amp; text") and bytes:find("<pre>"))
-    assert(bytes:find("<h2>Heading</h2>",1,true))
-    for _,term in ipairs({"https:","file:","x()","color:","900px","<style>"}) do
-        assert(not bytes:find(term,1,true),term)
+    local function save(id,simplify,heading)
+        c.config:set("reading","simplify_formatting",simplify)
+        local article=item(id,{html_content=body,image_url="https://example.com/cover"})
+        c:ingest({article})
+        assert(f:save(article,function()error("unexpected external request")end))
+        local path=assert(f:readable(id))
+        local bytes=read(path)
+        for _,term in ipairs({heading,"Some &amp; text","<pre>","<b>A</b><i>B</i>","Words",'href="https://example.com"'}) do
+            assert(bytes:find(term,1,true),term)
+        end
+        for _,term in ipairs({"example.com/a","file:","x()","color:red","900px","Georgia","pink",'style="'}) do
+            assert(not bytes:find(term,1,true),term)
+        end
+        return path
     end
+    save("simple",true,"<strong>Heading</strong>")
+    local path=save("b",false,"<h2>Heading</h2>")
     c:edit("b","location","archive")
     eq(f:readable("b"),path)
     eq(c:detail("b").state,"ready")
@@ -40,9 +55,28 @@ test("raw PDFs require a complete local original and cannot fall back to a login
         assert(not f:save(pdf,function(q)return pdfResponse(q,payload)end))
         assert(not f:readable("pdf"))
     end
+    f.checks.pdf=function()return false end
+    assert(not f:save(pdf,pdfResponse))
+    f.checks.pdf=function()return true end
+    f.checks.provider=function()return false end
+    assert(not f:save(pdf,pdfResponse))
+    f.checks.provider=function()return true end
     assert(f:save(pdf,pdfResponse))
     assert(f:readable("pdf"):match("%.pdf$"))
     eq(c:detail("pdf").remote.raw_source_url,nil)
+    local path=f:readable(pdf.id)
+    eq(c:detail(pdf.id).verified,0)
+    f:beginOpen(path)
+    eq(c:detail(pdf.id).state,"attention")
+    eq(f:counts("active").ready,0)
+    eq(f:readable(pdf.id),nil)
+    eq(f:readable(pdf.id,true),path)
+    f:opened(path)
+    eq(c:detail(pdf.id).verified,1)
+    eq(f:counts("active").ready,1)
+    f.checks.pdf=function()return false end
+    eq(f:verify({}),1)
+    eq(f:counts("active").ready,0)
     c:close()
 end)
 
@@ -58,32 +92,30 @@ test("large inline pictures and covers shrink in workers",function()
         html_content='<img src="https://media.invalid/chart">Body'})
     c:ingest({d})
     local previous=package.loaded["kowise/resize"]
-    local worker,calls=nil,0
+    local workers,calls=0,0
     local picture=pngHeader(2560,3111)..string.rep("x",100)
+    local cover=pngHeader(1200,630)
     local function fetch(q)
         if q.url==d.image_url then
-            eq(worker,"Saving cover")
             eq(q.cap,6291456)
-            return {code=200,body=pngHeader(1200,630)}
+            return {code=200,body=cover}
         end
-        eq(worker,"Preparing article")
         return {code=200,body=picture}
     end
     package.loaded["kowise/resize"]=function(data,ext,w,h,tw,th)
         calls=calls+1
         eq(ext,"png")
-        local side=worker=="Saving cover" and 320 or 1680
-        assert(worker and tw<=side and th<=side and math.abs(tw-th*w/h)<2)
+        local side=data==cover and 320 or 1680
+        assert(tw<=side and th<=side and math.abs(tw-th*w/h)<2)
         return "smaller jpeg"
     end
-    local function process(text,fn)
-        worker=text
-        local result=fn(fetch)
-        worker=nil
-        return result
+    local function process(_,fn)
+        workers=workers+1
+        return fn(fetch)
     end
-    assert(f:save(d,fetch,process))
+    assert(f:save(d,function()error("image requested outside worker")end,process))
     package.loaded["kowise/resize"]=previous
+    eq(workers,2)
     eq(calls,2)
     local row=c:detail(d.id)
     eq(row.media,0)
@@ -163,7 +195,12 @@ end)
 test("coverage lists every missing match, shows partial text and keeps unavailable files out of automatic retries",function()
     local c=catalog()
     local f=files(c)
-    c:ingest({item("text"),item("absent"),item("web",{location="feed"}),item("failed"),item("archived",{location="archive"})})
+    c.config:set("library","locations",{"inbox"})
+    c:ingest({item("older",{location="archive"}),item("web",{location="feed"})})
+    f:fail("older","failed")
+    sync(c,function()return listed({item("text"),item("absent"),item("failed")})end)
+    eq(f:retry("active"),0)
+    eq(f:retry("manual"),0)
     f:pin("web",true)
     f:fail("failed","original unavailable")
     f:save(item("text",{html_content="<img src='http://a'>Body"}))
@@ -177,6 +214,12 @@ test("coverage lists every missing match, shows partial text and keeps unavailab
     eq(c:page({preset="missing",scope="active"}).count,4)
     eq(#f:jobs("active",10),2)
     eq(c:detail("text").state,"missing")
+    eq(f:retry("active"),1)
+    eq(f:jobs("active",1,"failed")[1].id,"failed")
+    eq(c:detail("older").state,"failed")
+    f:pin("older",true)
+    eq(f:retry("manual"),1)
+    eq(f:jobs("manual",1,"older")[1].id,"older")
     c:close()
 end)
 
@@ -187,6 +230,7 @@ test("transfer failures do not replace a known copy and pausing file verificatio
     c:ingest({d})
     assert(f:save(d))
     local first=f:readable(d.id)
+    local bytes=read(first)
     c:ingest({item(d.id,{title="Changed remotely"})})
     assert(f:save(item(d.id,{html_content="Changed"})))
     eq(f:readable(d.id),first)
@@ -199,82 +243,28 @@ test("transfer failures do not replace a known copy and pausing file verificatio
     eq(f:save(item("no-room",{html_content="Body"})),nil)
     eq(f:readable(d.id),first)
     eq(c:detail("no-room").state,"failed")
+    eq(read(first),bytes)
     c:close()
 end)
 
-test("retry uses the selected failures and keeps unrelated archives out of Manual",function()
-    local c=catalog()
-    local f=files(c)
-    c.config:set("library","preview_limit",1)
-    c:ingest({item("older",{location="archive"})})
-    f:fail("older","failed")
-    sync(c,function()return listed({item("inside")},"next")end)
-    eq(f:counts("active").failed,0)
-    eq(f:retry("active"),0)
-    eq(f:retry("manual"),0)
-    eq(#f:jobs("manual",1),0)
-    f:fail("inside","again")
-    eq(f:retry("active"),1)
-    eq(f:jobs("active",1)[1].id,"inside")
-    eq(#f:jobs("manual",1),0)
-    f:pin("older",true)
-    eq(f:retry("manual"),1)
-    eq(f:jobs("manual",1)[1].id,"older")
-    c:close()
-end)
-
-test("article typography drops publisher sizing, colors, CSS and presentation tags",function()
-    local out=assert(require("kowise/content").article({title="Test",html_content=[[
-        <head><style>body{color:red}</style></head>
-        <H1 style="font-size:64px;color:blue">Headline</H1>
-        <small><font face="Georgia" color="pink" size="1">Words</font></small>
-        <h6>Section</h6><b>A</b><i>B</i><a href="https://example.com">link</a>
-        <span bgcolor="#eee" style="background:red">Last</span>]]}))
-    for _,bad in ipairs({"Georgia","64px","red","blue","pink","bgcolor","<small","<h1","<h6",'style="'}) do
-        assert(not out:find(bad,1,true),bad)
-    end
-    for _,good in ipairs({"<strong>Headline</strong>","Words","<strong>Section</strong>","<b>A</b><i>B</i>",
-        'href="https://example.com"',"color:inherit","font-size:inherit"}) do assert(out:find(good,1,true),good) end
-end)
-
-test("native PDF checks, failed opens and confirmed opens have different outcomes",function()
-    local c=catalog()
-    local f=files(c)
-    local pdf=item("badpdf",{category="pdf",raw_source_url="https://example.invalid/x"})
-    c:ingest({pdf})
-    f.checks.pdf=function()return false end
-    assert(not f:save(pdf,pdfResponse))
-    f.checks.pdf=function()return true end
-    f.checks.provider=function()return false end
-    assert(not f:save(pdf,pdfResponse))
-    f.checks.provider=function()return true end
-    assert(f:save(pdf,pdfResponse))
-    local path=f:readable(pdf.id)
-    eq(c:detail(pdf.id).verified,0)
-    f:beginOpen(path)
-    eq(c:detail(pdf.id).state,"attention")
-    eq(f:counts("active").ready,0)
-    eq(f:readable(pdf.id),nil)
-    eq(f:readable(pdf.id,true),path)
-    f:opened(path)
-    eq(c:detail(pdf.id).verified,1)
-    eq(f:counts("active").ready,1)
-    f.checks.pdf=function()return false end
-    eq(f:verify({}),1)
-    eq(f:counts("active").ready,0)
-    c:close()
-end)
-
-test("local removal rechecks pins, sidecars and pending work",function()
+test("local removal rechecks protections and releases only unmodified covers",function()
     local c=catalog()
     local f=files(c)
     local sidecar={}
     f.checks.protected=function(path)return sidecar[path] end
-    for _,id in ipairs({"delete","pinned","notes","active","changed","sidecar"}) do
+    for _,id in ipairs({"pinned","notes","active","changed","sidecar"}) do
         local d=item(id,{html_content="Contents of "..id})
         c:ingest({d})
         assert(f:save(d))
     end
+    local baseline=f:usage()
+    local d=item("delete",{html_content="unread",image_url="https://example.test/cover.png"})
+    c:ingest({d})
+    local png=pngHeader(256,256)
+    local function dl()return {code=200,body=png} end
+    assert(f:save(d,dl))
+    local old=c:detail(d.id).cover
+    eq(f:usage(),c:detail(d.id).bytes+#png+baseline)
     local path=f:readable("delete")
     f:pin("pinned",true)
     c:edit("notes","notes","State")
@@ -291,52 +281,60 @@ test("local removal rechecks pins, sidecars and pending work",function()
     f:pin("delete",true)
     assert(not f:removeCopy(approved))
     f:pin("delete",false)
-    local w=widget(c,f)
-    display.tap(w,"A day delete","hold")
-    display.tap(w,"Remove download")
+    assert(f:removeCopy(approved))
     eq(io.open(path),nil)
     eq(c:detail("delete").state,"removed")
     eq(c:detail("delete").title,"A day delete")
     eq(#f:jobs("active",1,"delete"),0)
     eq(c:status().edits,1)
     eq(f:copyCount(),5)
-    display.tap(w,"Restore on device")
+    eq(io.open(old,"rb"),nil)
+    eq(c:detail(d.id).cover,nil)
+    eq(f:usage(),baseline)
+    f:queue(d.id)
     eq(f:jobs("manual",1)[1].id,"delete")
+    assert(f:save(d,dl))
+    local current=c:detail(d.id).cover
+    assert(current~=old)
+    local cover=assert(io.open(current,"wb"))
+    cover:write("changed")
+    cover:close()
+    assert(f:removeCopy(f:removable(d.id)))
+    assert(io.open(current,"rb")):close()
+    eq(c:detail(d.id).cover,nil)
+    eq(f:usage(),baseline)
     c:close()
 end)
 
-test("Downloads edits bounded sizes on a small screen and enforces the original file cap",function()
+test("download limits accept decimal commas and enforce article, image and original caps",function()
     local c=catalog()
     local f=files(c)
-    display.w,display.h=758,1024
-    local w=widget(c,f)
-    w:push("downloadSettings")
-    display.paint(w)
+    local w=helpers.widget(c,f)
     local answer="7,5"
     function w:input(_,_,fn)fn(answer)end
-    display.tap(w,"Max article file size")
+    w:editLimit("article_mb")
     eq(c.config.downloads.article_mb,7.5)
     answer="6.5"
-    display.tap(w,"Image budget per article")
+    w:editLimit("images_mb")
     eq(c.config.downloads.images_mb,6.5)
     answer="6.55"
-    display.tap(w,"Image budget per article")
-    assert(w.host.last:find("decimal"))
+    w:editLimit("images_mb")
     eq(c.config.downloads.images_mb,6.5)
     answer="1"
-    display.tap(w,"Max article file size")
-    display.tap(w,"Max PDF or EPUB size")
+    w:editLimit("article_mb")
+    w:editLimit("original_mb")
     answer="0"
-    display.tap(w,"Image budget per article")
+    w:editLimit("images_mb")
     eq(c.config.downloads.images_mb,0)
     local pdf=item("doc",{category="pdf",source_url="https://example.invalid/test.pdf"})
     local article=item("giant",{html_content=string.rep("x",1024*1024)})
     local plain=item("plain",{image_url="https://example.invalid/cover",
         html_content='<img src="https://example.invalid/image">Body'})
     c:ingest({pdf,article,plain})
-    local ok,reason=f:save(article)
-    assert(not ok and reason:find("size limit"))
+    assert(not f:save(article))
     eq(f:readable(article.id),nil)
+    c.config:set("downloads","article_mb",2)
+    assert(f:save(article))
     assert(f:save(plain,function(q)
         eq(q.url,plain.image_url)
         return {code=200,body=pngHeader(256,256)}
@@ -347,7 +345,6 @@ test("Downloads edits bounded sizes on a small screen and enforces the original 
         return {code=0,reason="Response too large"}
     end))
     eq(f:readable(pdf.id),nil)
-    display.w,display.h=1264,1680
     c:close()
 end)
 
@@ -398,33 +395,4 @@ test("encoded images must fit in the final HTML after reserving the full text",f
     eq(smaller,fallback)
     eq(skipped,1)
     assert(smaller:find("Final paragraph",1,true))
-end)
-
-test("removing and restoring a copy releases its cover, preserving modified assets",function()
-    local c=catalog()
-    local f=files(c)
-    local d=item("cover-replace",{html_content="unread",image_url="https://example.test/cover.png"})
-    c:ingest({d})
-    f.checks.protected=function()return false end
-    local png=pngHeader(256,256)
-    local function dl()return {code=200,body=png} end
-    assert(f:save(d,dl))
-    local old=c:detail(d.id).cover
-    eq(f:usage(),c:detail(d.id).bytes+#png)
-    assert(f:removeCopy(f:removable(d.id)))
-    eq(io.open(old,"rb"),nil)
-    eq(c:detail(d.id).cover,nil)
-    eq(f:usage(),0)
-    f:queue(d.id)
-    assert(f:save(d,dl))
-    local current=c:detail(d.id).cover
-    assert(current~=old)
-    local h=assert(io.open(current,"wb"))
-    h:write("changed")
-    h:close()
-    assert(f:removeCopy(f:removable(d.id)))
-    assert(io.open(current,"rb")):close()
-    eq(c:detail(d.id).cover,nil)
-    eq(f:usage(),0)
-    c:close()
 end)

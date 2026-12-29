@@ -1,6 +1,6 @@
 local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
-local sync,listed,widget,display=helpers.sync,helpers.listed,helpers.widget,helpers.display
+local sync,listed=helpers.sync,helpers.listed
 
 test("library preview limit is a real API ceiling across pages with duplicate items, Feed and annotations",function()
     local c=catalog()
@@ -82,31 +82,33 @@ end)
 test("a refresh rotates the oldest download within one metadata page",function()
     local c=catalog()
     c.config:set("library","locations",{"inbox"})
+    c.config:set("library","preview_limit",4)
+    c.config:set("downloads","recent_count",2)
     local f=files(c)
     local calls,bodies=0,0
     local function api(q)
         if q.op=="list" then
             calls=calls+1
-            eq(q.page_size,100)
+            eq(q.page_size,4)
             eq(q.cursor,nil)
             local page={}
-            for i=1,100 do page[i]=item(("article-%03d"):format(i)) end
-            if calls>1 then page[100]=item("latest",{saved_at="2025-03-02T00:00:00Z"}) end
+            for i=1,4 do page[i]=item(("article-%03d"):format(i)) end
+            if calls>1 then page[4]=item("latest",{saved_at="2025-03-02T00:00:00Z"}) end
             return {code=200,data={count=1000000,results=page,nextPageCursor="do-not-fetch"}}
         end
         eq(q.op,"body")
         bodies=bodies+1
         return listed({item(q.id,{html_content="Body"})})
     end
-    eq(sync(c,api,{files=f}).ready,50)
-    local oldest=assert(f:readable("article-050"))
+    eq(sync(c,api,{files=f}).ready,2)
+    local oldest=assert(f:readable("article-002"))
     eq(sync(c,api,{files=f,full=true}).ready,1)
     eq(io.open(oldest),nil)
     assert(f:readable("latest"))
     eq(calls,2)
-    eq(bodies,51)
-    eq(c:page({}).count,100)
-    eq(f:counts("active").ready,50)
+    eq(bodies,3)
+    eq(c:page({}).count,4)
+    eq(f:counts("active").ready,2)
     c:close()
 end)
 
@@ -199,23 +201,6 @@ test("filters and body selection use the last published set during a paused refr
     c:close()
 end)
 
-test("offline filters and Next stay within a batch and skip missing files",function()
-    local c=catalog()
-    local f=files(c)
-    c.config:set("library","preview_limit",3)
-    local a,b,z,y=item("a"),item("b"),item("c"),item("d")
-    c:ingest({a,b,z,y})
-    for _,d in ipairs({a,b,z,y}) do d.html_content="Body" assert(f:save(d)) end
-    sync(c,function()return listed({a,z,y},"next")end)
-    local v={location="new",sort="title",ready=true}
-    eq(c:page(v).count,3)
-    eq(c:page({preset="downloads"}).count,4)
-    eq(c:nextReady(v,"a").id,"c")
-    assert(os.remove(f:readable("c")))
-    eq(c:nextReady(v,"a",function(id)return f:readable(id)end).id,"d")
-    c:close()
-end)
-
 test("batch navigation loads only the next capped set and keeps local history across restart",function()
     local path=os.getenv("KOWISE_TMPDIR").."/batches.db"
     local c=catalog(path)
@@ -224,28 +209,20 @@ test("batch navigation loads only the next capped set and keeps local history ac
     sync(c,function()return listed({item("a"),item("b")},"page-2")end)
     c:edit("a","notes","stay local")
     local requests=0
-    local h={start=function(_,w,kind)
-        eq(kind,"load_next")
-        local r=sync(c,function(q)
-            requests=requests+1
-            eq(q.op,"list")
-            eq(q.page_size,2)
-            eq(q.cursor,"page-2")
-            eq(q.location,"new")
-            return listed({item("c"),item("d")},"page-3")
-        end,{next_batch=true,files=w.files,send=true})
-        eq(r.error,nil)
-        w:home()
-    end}
-    local w=widget(c,files(c),h)
-    display.find("Page 1 / 1+ (2 articles / 0 DL'd / 1 pending)")
-    display.tap(w,"Menu")
-    display.tap(w,"Load next 2")
-    eq(w.model.rows[1].id,"c")
+    local result=sync(c,function(q)
+        requests=requests+1
+        eq(q.op,"list")
+        eq(q.page_size,2)
+        eq(q.cursor,"page-2")
+        eq(q.location,"new")
+        return listed({item("c"),item("d")},"page-3")
+    end,{next_batch=true,files=files(c),send=true})
+    eq(result.error,nil)
+    eq(c:page({}).rows[1].id,"c")
     eq(requests,1)
     c:close()
     c=catalog(path)
-    local result=sync(c,function(q)
+    result=sync(c,function(q)
         eq(q.cursor,"page-3")
         return listed({item("e")})
     end,{next_batch=true})
@@ -253,20 +230,12 @@ test("batch navigation loads only the next capped set and keeps local history ac
     eq(c:page({}).count,1)
     assert(not c:batchState().more)
     c.config:set("sync","airplane_mode",true)
-    w=widget(c,files(c),h)
-    display.tap(w,"Menu")
-    display.find("Menu (Batch 3)")
-    display.tap(w,"Previous batch")
-    eq(w.model.rows[1].id,"c")
-    display.tap(w,"Menu")
-    display.find("Menu (Batch 2)")
-    display.tap(w,"Previous batch")
-    eq(w.model.rows[1].id,"a")
-    display.find("Page 1 / 1+ (2 articles / 0 DL'd / 1 pending)")
-    display.tap(w,"Menu")
-    display.tap(w,"Load next 2")
-    eq(w.model.rows[1].id,"c")
-    eq(requests,1)
+    assert(c:stepBatch(-1))
+    eq(c:page({}).rows[1].id,"c")
+    assert(c:stepBatch(-1))
+    eq(c:page({}).rows[1].id,"a")
+    assert(c:stepBatch(1))
+    eq(c:page({}).rows[1].id,"c")
     eq(c:detail("a").notes,"stay local")
     sync(c,function(q)
         eq(q.cursor,nil)
@@ -309,30 +278,40 @@ test("oversized page, continuation across interruption, and expiration keep the 
     c:close()
 end)
 
-test("empty location prompts for a metadata load and an offline tab never requests anything",function()
-    local c=catalog()
-    c.config:set("library","locations",{"inbox"})
-    sync(c,function()return listed({item("a")})end)
-    local starts=0
-    local w=widget(c,files(c),{start=function(_,b,mode)
-        eq(mode,"source")
-        starts=starts+1
-        eq(c.config.source,"new,later")
-        local result=sync(c,function(q)
+test("adding Later or Feed needs confirmation and loads only metadata when online",function()
+    for _,location in ipairs({"later","feed"}) do
+        local c=catalog(os.getenv("KOWISE_TMPDIR").."/source-"..location..".db")
+        c.config:set("library","locations",{"inbox"})
+        c.config:set("sync","local_changes",true)
+        sync(c,function()return listed({item("a")})end)
+        c:edit("a","notes","unsent")
+        local h=helpers.machine(c)
+        local approve
+        function h:confirm(_,fn)approve=fn end
+        local calls={}
+        helpers.transport.fetch=function(q)
             eq(q.op,"list")
+            calls[#calls+1]=q.location
             if q.location=="new" then return listed({item("a")}) end
-            eq(q.location,"later")
-            return listed({item("later",{location="later"})})
-        end,{files=b.files,full=true,metadata_only=true})
-        eq(result.ready,0)
-        b:home()
-    end})
-    display.tap(w,"Later")
-    eq(starts,0)
-    display.tap(w,"Tap to load Later")
-    eq(starts,1)
-    eq(w.model.rows[1].id,"later")
-    c:close()
+            eq(q.location,location)
+            return listed({item(location,{location=location})})
+        end
+        local w=helpers.widget(c,h.files,h)
+        h.browser=w
+        w:setView({location=location})
+        w.model.emptyTap()
+        eq(#calls,0)
+        eq(c.config.source,"new")
+        approve()
+        eq(c.config.source,"new,"..location)
+        eq(c:page({location=location}).rows[1].id,location)
+        eq(c:status().edits,1)
+        local count=#calls
+        c.config:set("sync","airplane_mode",true)
+        h:start(w,"source")
+        eq(#calls,count)
+        c:close()
+    end
 end)
 
 test("Later and Archive share one limit and resume independent cursors after restart",function()
@@ -355,13 +334,13 @@ test("Later and Archive share one limit and resume independent cursors after res
             eq(q.location,"archive")
             eq(q.cursor,nil)
         else
-            eq(q.cursor,"more") -- Opaque cursors are per location.
+            eq(q.cursor,"more-"..q.location)
         end
         local rows={}
         for i=1,q.page_size do
             rows[i]=item(q.location..requests.."-"..i,{location=q.location})
         end
-        return listed(rows,not q.cursor and "more" or nil)
+        return listed(rows,not q.cursor and "more-"..q.location or nil)
     end
     eq(sync(c,api).error,"Paused")
     c:close()
@@ -420,9 +399,12 @@ test("unused location slots roll over and a one-item limit rotates between sourc
     c:close()
 end)
 
-test("100 previews from Later and Archive use separate download counts",function()
+test("Later and Archive have independent download limits",function()
     local c=catalog()
     c.config:set("library","locations",{"later","archive"})
+    c.config:set("library","preview_limit",8)
+    c.config:set("downloads","recent_count",2)
+    c.config:set("downloads","archived_count",1)
     local f=files(c)
     local transport=require("kowise/transport")
     local lists,bodies,docs={},{},{}
@@ -431,11 +413,11 @@ test("100 previews from Later and Archive use separate download counts",function
         if q.op=="list" then
             assert(not url:find("withHtmlContent",1,true))
             assert(url:find("location="..q.location,1,true))
-            eq(q.page_size,50)
+            eq(q.page_size,4)
             eq(q.cursor,nil)
             lists[#lists+1]=q.location
             local page={}
-            for i=1,50 do
+            for i=1,4 do
                 local id=q.location..i
                 docs[id]=item(id,{location=q.location})
                 page[i]=docs[id]
@@ -445,20 +427,20 @@ test("100 previews from Later and Archive use separate download counts",function
         eq(q.op,"body")
         assert(url:find("withHtmlContent=true",1,true))
         local d=assert(docs[q.id])
-        bodies[#bodies+1]=d.location
+        bodies[#bodies+1]=d.id
         return listed({item(d.id,{location=d.location,html_content="Readable text"})})
     end
     eq(sync(c,api,{files=f,scope="manual"}).ready,0)
     eq(table.concat(lists,","),"later,archive")
     eq(#bodies,0)
-    eq(c:page({location="all"}).count,100)
-    eq(f:counts("active").total,50)
-    eq(f:counts("library").total,55)
-    eq(sync(c,api,{files=f,phase="files"}).ready,50)
-    for _,loc in ipairs(bodies) do eq(loc,"later") end
-    eq(sync(c,api,{files=f,phase="files",scope="library"}).ready,5)
-    eq(#bodies,55)
+    eq(c:page({location="all"}).count,8)
+    eq(f:counts("active").total,2)
+    eq(f:counts("library").total,3)
+    eq(sync(c,api,{files=f,phase="files"}).ready,2)
+    eq(table.concat(bodies,","),"later1,later2")
+    eq(sync(c,api,{files=f,phase="files",scope="library"}).ready,1)
+    eq(table.concat(bodies,","),"later1,later2,archive1")
     eq(#lists,2)
-    eq(f:counts("library").ready,55)
+    eq(f:counts("library").ready,3)
     c:close()
 end)
