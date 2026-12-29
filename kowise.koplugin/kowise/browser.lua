@@ -284,6 +284,23 @@ function Browser:detail(id)
     local d=assert(self.catalog:detail(id))
     local entries={}
     local function add(title,sub,tap) entries[#entries+1]=row(title,sub,tap) end
+    local function addEdits(destinations)
+        local hint=self.catalog.config.sync.upload_edits and "Send on next sync" or "Local only · uploads off"
+        for _,loc in ipairs(destinations) do
+            if loc~=d.location then
+                add(loc=="archive" and "Archive article" or "Move to "..locations[loc],
+                    hint,function()self:move(d,loc)end)
+            end
+        end
+        add(d.seen and "Mark as unseen" or "Mark as seen",hint,function()
+            if not self.catalog:edit(d.id,"seen",not d.seen,d) then
+                self.host:notice("Seen status is being sent or needs review. Open Sync details → Pending & review.")
+                return
+            end
+            self:home()
+        end)
+    end
+    if d.location=="feed" then addEdits({"new","later","archive"}) end
     local status=(locations[d.location] or "Unknown").." · "..State.label(d,self.host.transfer)..
         " · "..(d.reason or "Saved "..Time.age(d.saved))
     if State.canOpen(d) then
@@ -294,12 +311,7 @@ function Browser:detail(id)
         end
         add(d.state=="removed" and "Restore on device" or "Queue download",status,function()self:open(d)end)
     end
-    for _,loc in ipairs({"archive","later","new"}) do
-        if loc~=d.location then
-            add(loc=="archive" and "Archive article" or "Move to "..locations[loc],
-                "Keep downloaded copy",function()self:move(d,loc)end)
-        end
-    end
+    if d.location~="feed" then addEdits({"archive","later","new"}) end
     if d.state=="ready" then
         add("Remove download","Check if this local copy can be removed",function()Actions.confirmRemoval(self,{d})end)
     end
@@ -308,11 +320,11 @@ function Browser:detail(id)
     add("Document note",d.notes or "Write a note",function()self:note(d)end)
     add(d.pinned==1 and "Unpin" or "Pin offline","Keep in download selection",
         function()self.files:pin(id,d.pinned~=1) self:rebuild()end)
-    add("Summary & details",d.remote.summary or d.author or d.category or "Info",function()self:info(d)end)
     local starred=false
     for _,t in ipairs(d.tags) do if t=="shortlist" then starred=true end end
     add(starred and "Remove from Shortlist" or "Add to Shortlist","Change the shortlist tag",
         function()self:toggle(d,"shortlist")end)
+    add("Summary & details",d.remote.summary or d.author or d.category or "Info",function()self:info(d)end)
     return d.title,entries
 end
 

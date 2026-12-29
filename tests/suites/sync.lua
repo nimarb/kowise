@@ -310,3 +310,49 @@ test("transport rejects placeholder credentials and malformed media hosts",funct
     local meta=dofile("kowise.koplugin/_meta.lua")
     eq(t.prepare({op="list"},"test").headers["User-Agent"],"Kowise/"..meta.version)
 end)
+
+test("Seen sync sends booleans and verifies Reader timestamps without changing progress",function()
+    local json=require("dkjson")
+    local opened="2026-03-01T04:30:01Z"
+    for _,seen in ipairs({false,true}) do
+        local c=catalog()
+        local stamp=seen and opened or json.null
+        local server=item("story",{location="feed",first_opened_at=stamp,last_opened_at=stamp,reading_progress=0.6})
+        c:ingest({server})
+        eq(c:detail(server.id).seen,seen)
+        assert(c:edit(server.id,"seen",not seen))
+        eq(c:detail(server.id).seen,not seen)
+        eq(#c:pendingEdits(false,true,10),0)
+        local calls={}
+        local result=sync(c,function(q)
+            calls[#calls+1]=q.op
+            if q.op=="get" then return listed({server}) end
+            eq(q.op,"patch")
+            eq(q.id,server.id)
+            eq(helpers.transport.prepare(q,"dummy").body,'{"seen":'..tostring(not seen)..'}')
+            server.first_opened_at=seen and json.null or opened
+            server.last_opened_at=server.first_opened_at
+            return {code=200}
+        end,{phase="changes",send=true})
+        eq(table.concat(calls,","),"get,patch,get")
+        eq(result.sent,1)
+        eq(c:status().edits,0)
+        eq(c:detail(server.id).remote.seen,not seen)
+        eq(c:detail(server.id).fraction,0.6)
+        c:close()
+    end
+end)
+
+test("Missing Reader timestamps cannot silently confirm an unseen edit",function()
+    local c=catalog()
+    c:ingest({item("old",{last_opened_at="2026-03-01T04:30:01Z"})})
+    assert(c:edit("old","seen",false))
+    local result=sync(c,function(q)
+        eq(q.op,"get")
+        return listed({item("old")})
+    end,{phase="changes",send=true})
+    eq(result.sent,0)
+    eq(c:status().review,1)
+    eq(c:undo(),false)
+    c:close()
+end)

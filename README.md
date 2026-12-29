@@ -56,16 +56,15 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `reading.swipe_left` | `"page"` | Left swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
 | `reading.swipe_right` | `"page"` | Right swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
 | `sync.offline` | `false` | Block KOWise network requests without changing Wi-Fi settings. |
-| `sync.upload_edits` | `false` | Send moves, tags and article notes to Reader on sync. |
+| `sync.upload_edits` | `false` | Send moves, seen status, tags and article notes to Reader on sync. |
 | `sync.upload_highlights` | `false` | Send highlights and their notes to Readwise on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
 
 
 ### Reading your Feed
 
+Tap **•••** on a Feed item to move it to **Inbox**, **Later** or **Archive**.
 Sync once, open the **Feed** tab and tap to load it. You can also add `"feed"` to `library.locations`. Use `["feed"]` to load only your Feed.
-
-Feed follows the same limits as the Inbox: `library.preview_limit` previews per batch, shared between the selected locations, and `downloads.per_sync` new files per sync, most recently saved first. With `preview_limit` set to `0`, KOWise lists the whole Feed but only downloads the Feed articles you choose.
 
 ## Thank you
 

@@ -73,7 +73,7 @@ end
 local fields={"title","author","summary","site_name","category","location","saved_at","created_at",
     "last_moved_at","published_date","last_opened_at","reading_time","notes","updated_at"}
 local stableKeys={unpack(fields)}
-for _,name in ipairs({"id","tags","word_count","reading_progress"}) do stableKeys[#stableKeys+1]=name end
+for _,name in ipairs({"id","tags","word_count","reading_progress","seen"}) do stableKeys[#stableKeys+1]=name end
 function Catalog:upsert(raw)
     local id=assert(str(raw.id),"missing document ID")
     if raw.category=="highlight" or raw.category=="note" or str(raw.parent_id) then
@@ -92,6 +92,13 @@ function Catalog:upsert(raw)
     local doc={}
     for _,name in ipairs(fields) do doc[name]=str(raw[name]) end
     doc.id,doc.tags=id,tagNames(raw.tags)
+    -- Reader accepts a boolean on UPDATE but returns timestamps on LIST.
+    -- Omitted fields cannot confirm that an unseen edit succeeded.
+    if doc.last_opened_at or str(raw.first_opened_at) then
+        doc.seen=true
+    elseif raw.last_opened_at==json.null and raw.first_opened_at==json.null then
+        doc.seen=false
+    end
     if raw.notes=="" or raw.notes==json.null then doc.notes="" end
     doc.word_count=tonumber(raw.word_count)
     local progress=tonumber(raw.reading_progress)
@@ -138,8 +145,17 @@ local function unpackRow(r)
     return r
 end
 function Catalog:detail(id)
-    local row=unpackRow(self.db:one("SELECT "..columns(self)..",d.remote"..join.."WHERE d.id=?",id))
-    if row then row.remote=json.decode(row.remote) end
+    local row=unpackRow(self.db:one("SELECT "..columns(self)..[[,d.remote,
+        (SELECT wanted FROM changes WHERE id=d.id AND field='seen') AS seen
+        ]]..join.."WHERE d.id=?",id))
+    if not row then return end
+    row.remote=json.decode(row.remote)
+    if row.seen then
+        row.seen=json.decode(row.seen)
+    else
+        -- Older cached documents have only last_opened_at.
+        row.seen=row.remote.seen==true or row.remote.last_opened_at~=nil
+    end
     return row
 end
 
