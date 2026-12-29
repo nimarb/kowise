@@ -142,7 +142,7 @@ local helpers={
     sync=sync,listed=listed,widget=widget,display=display,pdfResponse=pdfResponse,
     machine=machine,actions=actions,fm=fm,
 }
-local suites={"settings","catalog","files","sync","library","browser","reader","position","background","operations"}
+local suites={"settings","catalog","files","sync","library","feed","browser","reader","position","background","operations"}
 local selected=os.getenv("KOWISE_SUITE")
 for _,name in ipairs(suites) do
     if not selected or name==selected then

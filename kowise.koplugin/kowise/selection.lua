@@ -1,4 +1,5 @@
 local State=require("kowise/file_state")
+local Sources=require("kowise/sources")
 local Selection={}
 local orders={saved="d.saved",moved="d.moved",opened="coalesce(d.last_local,d.opened)",
     published="d.published",length="d.minutes",progress="coalesce(d.local_progress,d.progress)",
@@ -23,6 +24,12 @@ function Selection.windowIds(self)
     return ("SELECT id FROM documents WHERE coalesce(location,'')!='feed' ORDER BY moved DESC,id LIMIT %d"):format(cap)
 end
 
+-- Feed downloads need a limited preview window. A full inventory would
+-- otherwise keep downloading the whole Feed, a few files per sync.
+local function feedClause(config)
+    return config.library.preview_limit>0 and Sources.selected(config.source).feed and " OR d.location='feed'" or ""
+end
+
 local scopeClause={
     manual="0",
     trip="d.id IN (SELECT id FROM trip)",
@@ -32,6 +39,7 @@ local scopeClause={
 }
 function Selection.downloads(scope,c)
     local rule=assert(scopeClause[scope])
+    if scope=="active" or scope=="library" then rule=rule..feedClause(c.config) end
     if scope~="trip" then rule="("..rule..") AND coalesce(f.state,'')!='removed'" end
     local explicit="f.pinned=1 OR f.priority>0"
     if scope~="trip" and scope~="manual" then
@@ -47,7 +55,7 @@ function Selection.downloads(scope,c)
 end
 
 function Selection.limited(view)
-    return not (view.preset=="downloads" or view.scope or view.location=="feed" or view.preset=="trip"
+    return not (view.preset=="downloads" or view.scope or view.preset=="trip"
         or view.preset=="pinned" or view.preset=="pending" or view.preset=="notebook")
 end
 

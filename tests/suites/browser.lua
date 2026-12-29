@@ -73,7 +73,7 @@ test("user can browse named views, prepare a trip offline and choose a different
     display.find("Trip list")
     c.config:set("library","layout","classic")
     w:setView({location="later"})
-    eq(#w.model.tabs,3)
+    eq(#w.model.tabs,4)
     c:close()
 end)
 

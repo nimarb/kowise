@@ -109,7 +109,7 @@ return function(Catalog,str,tagNames)
         if not d then return end
         return self.db:transaction(function()
             local group={}
-            local active=d.location=="new" or d.location=="later" or d.location=="shortlist"
+            local active=d.location=="new" or d.location=="later" or d.location=="shortlist" or d.location=="feed"
             if reading.auto_archive and active and not pendingChange(self,id,"location") then
                 group[1]=put(self,d,"location","archive")
             end
