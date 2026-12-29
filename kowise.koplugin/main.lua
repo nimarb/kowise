@@ -246,6 +246,32 @@ function Kowise:dismissTransfer()
     self:updateTransfer(true)
 end
 
+function Kowise:applyArticleFont(face)
+    local article=self.articleFont
+    if not article then return end
+    local font=self.ui.font
+    -- A manual change in KOReader takes precedence when returning to its font.
+    if font.font_face~=article.override then
+        article.override=nil
+        article.original=font.font_face
+        article.saved=self.ui.doc_settings:readSetting("font_face")
+    end
+    if face=="" then
+        if not article.override then return end
+        face=article.original
+        article.override=nil
+    else
+        article.override=face
+    end
+    if self.readerReady then
+        font:onSetFont(face)
+        return
+    end
+    -- Before the first layout, avoid triggering KOReader's position update.
+    font.font_face=face
+    self.ui.document:setFontFace(face)
+end
+
 -- Style cached articles before layout without rewriting files or their checksums.
 function Kowise:onReadSettings()
     local doc=self.ui.document
@@ -256,6 +282,16 @@ function Kowise:onReadSettings()
     -- Keep KOReader's stylesheet and let the reader's own tweaks take priority.
     local tweaks=self.ui.styletweak:getCssText() or ""
     doc:setStyleSheet(self.ui.typeset.css,"p { text-indent: 0; margin-bottom: 0.6em; }\n"..tweaks)
+
+    self.articleFont={}
+    local face=self:settings().reading.font
+    if face=="" then return end
+    for _,installed in ipairs(doc:engineInit().getFontFaces()) do
+        if installed==face then
+            self:applyArticleFont(face)
+            return
+        end
+    end
 end
 
 function Kowise:onReaderReady()
@@ -314,7 +350,14 @@ function Kowise:capture()
     self.wasFinished=complete
 end
 function Kowise:onAnnotationsModified() self:capture() end
-function Kowise:onSaveSettings() self:capture() end
+function Kowise:onSaveSettings()
+    -- ReaderFont just saved the active face. Keep its per-document choice intact.
+    local article=self.articleFont
+    if article and article.override and self.ui.font.font_face==article.override then
+        self.ui.doc_settings:saveSetting("font_face",article.saved)
+    end
+    self:capture()
+end
 function Kowise:onCloseDocument()
     self.readerReady=nil
     self:capture()

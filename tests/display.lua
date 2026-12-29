@@ -21,8 +21,8 @@ package.loaded["ui/uimanager"]={
     nextTick=function(_,fn) fn() end,
     scheduleIn=function(_,_,fn)D.later=fn end,
 }
-package.loaded["ui/font"]={getFace=function(_,font,point)
-    return {size=package.loaded.device.screen:scaleBySize(point)}
+package.loaded["ui/font"]={getFace=function(_,font,point,index)
+    return {size=package.loaded.device.screen:scaleBySize(point),name=font,index=index}
 end}
 local text={}
 function text:new(o)
@@ -48,6 +48,7 @@ function text:new(o)
         local box=self:getSize()
         assert(x>=0 and y>=0 and x+box.w<=D.w+1 and y+box.h<=D.h+1,self.text)
         table.insert(D.items,{text=self.text,x=x,y=y,w=box.w,h=box.h,fontSize=self.face.size,
+            font=self.face.name,faceIndex=self.face.index,bold=self.bold,
             baseline=y+self:getBaseline()})
     end
     function o:free()end

@@ -3,21 +3,90 @@ local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.ca
 local widget,display,actions,fileManager=helpers.widget,helpers.display,helpers.actions,helpers.fm
 
 test("article spacing applies only to KOWise HTML and preserves reader tweaks",function()
-    local host=dofile("kowise.koplugin/main.lua")
+    local c=catalog()
+    local host=helpers.machine(c)
     local root=require("datastorage"):getFullDataDir()
     local stem=root.."/kowise-library/local/"..string.rep("a",32)
     local doc={}
     function doc:setStyleSheet(base,css) self.base,self.css=base,css end
-    local ui={document=doc,typeset={css="epub.css"},styletweak={getCssText=function()return "p { color: black; }" end}}
+    host.ui.document=doc
+    host.ui.typeset={css="epub.css"}
+    host.ui.styletweak={getCssText=function()return "p { color: black; }" end}
     for _,path in ipairs({root.."/other.html",stem..".epub",stem..".pdf","/other"..stem..".html"}) do
         doc.file=path
-        host.onReadSettings({ui=ui})
+        host:onReadSettings()
         eq(doc.css,nil)
+        eq(host.articleFont,nil)
     end
     doc.file=stem..".html"
-    host.onReadSettings({ui=ui})
+    host:onReadSettings()
     eq(doc.base,"epub.css")
     eq(doc.css,"p { text-indent: 0; margin-bottom: 0.6em; }\np { color: black; }")
+    c:close()
+end)
+
+test("article font picker persists, updates an open article and restores its own font",function()
+    local c=catalog()
+    local host=helpers.machine(c)
+    function host:settings()return c.config end
+    local root=require("datastorage"):getFullDataDir()
+    local doc={file=root.."/kowise-library/local/"..string.rep("a",32)..".html"}
+    local cre={}
+    function cre.getFontFaces()return {"Noto Serif","Noto Sans","FreeSans"} end
+    function cre.getFontFaceFilenameAndFaceIndex(name,_,italic)
+        if name=="Noto Sans" then return "fonts/noto.ttc",2 end
+        if name=="Noto Serif" and italic then return "fonts/italic.ttf",0 end
+    end
+    function doc:engineInit()return cre end
+    function doc:setStyleSheet()end
+    function doc:setFontFace(face)self.face=face end
+    local ui=host.ui
+    ui.document=doc
+    ui.typeset={css="epub.css"}
+    ui.styletweak={getCssText=function()end}
+    ui.font={font_face="Noto Serif",onSetFont=function(self,face)self.font_face=face end}
+    ui.doc_settings={readSetting=function()return "Noto Serif" end,
+        saveSetting=function(self,key,value)self[key]=value end}
+    local w=host.browser
+    package.loaded["document/credocument"]=doc
+    w:push("readingSettings")
+    display.paint(w)
+    display.tap(w,"Article font")
+    assert(display.checked("Use KOReader font"))
+    eq(display.find("Use KOReader font").font,"cfont")
+    eq(display.find("FreeSans").font,"cfont")
+    eq(display.find("Noto Sans").font,"fonts/noto.ttc")
+    eq(display.find("Noto Sans").faceIndex,2)
+    eq(display.find("Noto Sans").bold,false)
+    eq(display.find("Noto Serif").font,"fonts/italic.ttf")
+    eq(w.model.rows[2].title,"FreeSans")
+    display.tapCheckbox(w,"Noto Sans",false)
+    eq(w.mode,"readingSettings")
+    eq(c.config.reading.font,"Noto Sans")
+    eq(ui.font.font_face,"Noto Serif")
+    host:onReadSettings()
+    eq(doc.face,"Noto Sans")
+    eq(ui.font.font_face,"Noto Sans")
+    host:onSaveSettings()
+    eq(ui.doc_settings.font_face,"Noto Serif")
+    host.readerReady=true
+    display.tap(w,"Article font")
+    eq(w.model.rows[2].title,"Noto Sans")
+    assert(display.checked("Noto Sans"))
+    eq(display.find("Noto Sans").font,"fonts/noto.ttc")
+    display.tapCheckbox(w,"Use KOReader font",false)
+    eq(c.config.reading.font,"")
+    eq(ui.font.font_face,"Noto Serif")
+    c.config:set("reading","font","Missing font")
+    doc.face=nil
+    host.readerReady=nil
+    host:onReadSettings()
+    eq(doc.face,nil)
+    display.tap(w,"Article font")
+    assert(display.checked("Use KOReader font"))
+    assert(w.model.rows[1].sub:find("Missing font unavailable",1,true))
+    package.loaded["document/credocument"]=nil
+    c:close()
 end)
 
 test("plugin installs menu and actions, opens KOReader, captures marks and returns once to a saved list",function()
