@@ -353,7 +353,7 @@ end
 -- Cleanup never follows titles, user-provided filenames
 -- or extension globs. Only known, unchanged bodies can be removed.
 local eligible=[[f.state='ready' AND f.pinned=0 AND f.opened=0 AND f.digest IS NOT NULL
-    AND d.last_local IS NULL AND NOT EXISTS(SELECT 1 FROM trip WHERE id=d.id)
+    AND d.last_local IS NULL
     AND NOT EXISTS(SELECT 1 FROM changes WHERE id=d.id)
     AND NOT EXISTS(SELECT 1 FROM notebook WHERE parent=d.id)]]
 

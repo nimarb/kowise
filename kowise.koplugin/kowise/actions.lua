@@ -138,7 +138,7 @@ function Actions.storage(w)
             w:push("cleanup",{})
         end),
         row(free and amount(free).." free" or "Storage unavailable","256 MiB reserved. No automatic removal",function()
-            w:text("Local storage","Only unopened, unchanged Kowise downloads without pins, trips, sidecars, annotations or pending edits can be removed. Totals cover reading copies. Removing a copy preserves its library entry and never changes Reader. Tap Restore on device to download it again.")
+            w:text("Local storage","Only unopened, unchanged Kowise downloads without pins, sidecars, annotations or pending edits can be removed. Totals cover reading copies. Removing a copy preserves its library entry and never changes Reader. Tap Restore on device to download it again.")
         end),
     }
     for _,key in ipairs({"storage_mb","article_mb","images_mb","original_mb"}) do

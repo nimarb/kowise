@@ -15,7 +15,6 @@ return function(Browser,row,scopes)
         add("active",feed and "Inbox, Later, Shortlist and Feed" or "Inbox, Later and Shortlist")
         add("library","Also prepare loaded Archive items")
         add("shortlist","Starred active items and Shortlist location")
-        add("trip","Frozen via Filter → Prepare this view")
         add("manual","Only queued and pinned items")
         return "Download selection",rows
     end

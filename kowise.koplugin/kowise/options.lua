@@ -7,7 +7,7 @@ Options.tabs={
     shortlist={"later","feed","shortlist","archive","all"},
 }
 Options.feedModes={triage="Triage",read="Read"}
-Options.scopes={trip="Trip list",active="Active library",library="Active + Archive",shortlist="Shortlist only",manual="Manual"}
+Options.scopes={active="Active library",library="Active + Archive",shortlist="Shortlist only",manual="Manual"}
 Options.sorts={saved="Saved",moved="Moved",published="Published",opened="Opened",
     length="Length",title="Title",author="Author",category="Type",progress="Progress"}
 Options.flags={

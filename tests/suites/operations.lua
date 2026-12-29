@@ -126,15 +126,15 @@ test("offline preparation retries and verifies only the selection without upload
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/prepare.db")
     local h=machine(c)
     c.config:set("sync","upload_edits",true)
-    c:ingest({item("trip"),item("archived",{location="archive"})})
-    h.files:fail("trip","network")
+    c:ingest({item("active"),item("archived",{location="archive"})})
+    h.files:fail("active","network")
     h.files:fail("archived","network")
-    c:edit("trip","notes","pending")
+    c:edit("active","notes","pending")
     local calls=0
     helpers.transport.fetch=function(q)
         calls=calls+1
         eq(q.op,"body")
-        eq(q.id,"trip")
+        eq(q.id,"active")
         return listed({item(q.id,{html_content="Text"})})
     end
     display.tap(h.browser,"Sync","hold")
@@ -144,7 +144,7 @@ test("offline preparation retries and verifies only the selection without upload
     assert(h.transferResult.text:find("1 checked"))
     eq(c:state("last_success"),nil)
     eq(c:status().edits,1)
-    assert(h.files:readable("trip"))
+    assert(h.files:readable("active"))
     eq(c:detail("archived").state,"failed")
     c.config:set("sync","offline",true)
     h:start(h.browser,"prepare")

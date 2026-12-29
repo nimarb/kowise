@@ -26,14 +26,29 @@ package.loaded["ui/font"]={getFace=function(_,font,point)
 end}
 local text={}
 function text:new(o)
+    function o:getBaseline()
+        return math.ceil(self.face.size*1.05)
+    end
+    function o:isTruncated()
+        return #self.text*self.face.size*0.52>self.max_width
+    end
     function o:getSize()
-        return {w=math.min(self.max_width or self.width or 5000,#self.text*self.face.size*0.52),
-            h=self.height or math.ceil(self.face.size*1.35)}
+        local width=self.max_width or self.width or 5000
+        local textWidth=#self.text*self.face.size*0.52
+        local line=math.ceil(self.face.size*1.35)
+        local height=self.height or line
+        if self.height_adjust then
+            line=math.floor(self.face.size*(1+self.line_height)+0.5)
+            local lines=math.min(math.ceil(textWidth/width),math.max(1,math.floor(height/line)))
+            height=lines*line
+        end
+        return {w=math.min(width,textWidth),h=height}
     end
     function o:paintTo(_,x,y)
         local box=self:getSize()
         assert(x>=0 and y>=0 and x+box.w<=D.w+1 and y+box.h<=D.h+1,self.text)
-        table.insert(D.items,{text=self.text,x=x,y=y,w=box.w,h=box.h})
+        table.insert(D.items,{text=self.text,x=x,y=y,w=box.w,h=box.h,fontSize=self.face.size,
+            baseline=y+self:getBaseline()})
     end
     function o:free()end
     return o

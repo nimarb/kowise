@@ -300,15 +300,6 @@ function Catalog:nextReady(view,id,available)
     until false
 end
 
-function Catalog:freeze(view)
-    assert(view.preset~="trip","cannot replace a trip from itself")
-    local clause,args=Selection.matching(self,view)
-    self.db:transaction(function()
-        self.db:query("DELETE FROM trip")
-        self.db:query("INSERT INTO trip SELECT d.id"..clause,unpack(args))
-    end)
-end
-
 function Catalog:hasFTS()
     if self.fts==nil then
         local ok,mod=pcall(self.db.one,self.db,"SELECT name FROM pragma_module_list WHERE name='fts5'")

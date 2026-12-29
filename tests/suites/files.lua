@@ -281,21 +281,20 @@ test("storage previews unopened copies and rechecks pins, sidecars and pending w
     local f=files(c)
     local sidecar={}
     f.checks.protected=function(path)return sidecar[path] end
-    for _,id in ipairs({"delete","pinned","trip","notes","active","changed","sidecar"}) do
-        local d=item(id,{html_content="Contents of "..id,tags=id=="trip" and {"trip"} or {}})
+    for _,id in ipairs({"delete","pinned","notes","active","changed","sidecar"}) do
+        local d=item(id,{html_content="Contents of "..id})
         c:ingest({d})
         assert(f:save(d))
     end
     local path=f:readable("delete")
     f:pin("pinned",true)
-    c:freeze({tag="trip"})
     c:edit("notes","notes","State")
     c:capture(f:readable("active"),nil,0.2)
     local h=assert(io.open(f:readable("changed"),"wb"))
     h:write("Changed")
     h:close()
     sidecar[f:readable("sidecar")]=true
-    for _,id in ipairs({"pinned","trip","notes","active","changed","sidecar"}) do
+    for _,id in ipairs({"pinned","notes","active","changed","sidecar"}) do
         assert(not f:removable(id),id)
     end
     local approved=f:removable("delete")
@@ -316,7 +315,7 @@ test("storage previews unopened copies and rechecks pins, sidecars and pending w
     eq(c:detail("delete").title,"A day delete")
     eq(#f:jobs("active",1,"delete"),0)
     eq(c:status().edits,1)
-    eq(f:storage().copies,6)
+    eq(f:storage().copies,5)
     display.tap(w,"A day delete","hold")
     display.tap(w,"Restore on device")
     eq(f:jobs("manual",1)[1].id,"delete")

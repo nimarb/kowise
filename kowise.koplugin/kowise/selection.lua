@@ -36,7 +36,6 @@ end
 
 local scopeClause={
     manual="0",
-    trip="d.id IN (SELECT id FROM trip)",
     active="d.location IN ('new','later','shortlist')",
     library="d.location IN ('new','later','shortlist','archive')",
     shortlist="(d.location='shortlist' OR (d.location IN ('new','later') AND EXISTS(SELECT 1 FROM labels WHERE document=d.id AND name='shortlist')))",
@@ -46,9 +45,9 @@ function Selection.downloads(scope,c)
     if (scope=="active" or scope=="library") and Selection.autoDownloadFeed(c.config) then
         rule=rule.." OR d.location='feed'"
     end
-    if scope~="trip" then rule="("..rule..") AND coalesce(f.state,'')!='removed'" end
+    rule="("..rule..") AND coalesce(f.state,'')!='removed'"
     local explicit="f.pinned=1 OR f.priority>0"
-    if scope~="trip" and scope~="manual" then
+    if scope~="manual" then
         local ids=Selection.windowIds(c)
         if ids then
             -- Constrain the candidate set before sorting or counting. Pins
@@ -61,7 +60,7 @@ function Selection.downloads(scope,c)
 end
 
 function Selection.limited(view)
-    return not (view.preset=="downloads" or view.scope or view.preset=="trip"
+    return not (view.preset=="downloads" or view.scope
         or view.preset=="pinned" or view.preset=="pending" or view.preset=="notebook")
 end
 
@@ -70,6 +69,8 @@ function Selection.ascending(view)
     if view.reverse then return not asc end
     return asc
 end
+
+local activeReads={continue=true,quick=true,long=true,recent=true}
 
 function Selection.matching(self,view)
     local where,args={},{}
@@ -84,13 +85,11 @@ function Selection.matching(self,view)
     if view.scope then
         filter(Selection.downloads(view.scope,self))
     end
-    if view.preset=="trip" then
-        filter("d.id IN (SELECT id FROM trip)")
-    end
     if not view.location or view.location=="all" then
-        if not view.scope and view.preset~="trip" and view.preset~="downloads" then
+        if not view.scope and view.preset~="downloads" then
             filter("coalesce(d.location,'')!='feed'")
         end
+        if activeReads[view.preset] then filter("d.location!='archive'") end
     else filter("d.location=?",view.location) end
     if view.preset=="missing" then filter("coalesce(f.state,'idle')!='ready'")
     elseif view.preset=="partial" then filter("f.state='ready' AND f.media>0")
@@ -99,10 +98,10 @@ function Selection.matching(self,view)
         filter("d.location IN ('new','later') AND EXISTS(SELECT 1 FROM labels WHERE document=d.id AND name='shortlist')")
     elseif view.preset=="continue" then
         local fraction=Selection.progress(self)
-        filter("d.location!='archive' AND ("..fraction..")>0 AND ("..fraction..")<1")
-    elseif view.preset=="quick" then filter("d.minutes<10 AND d.location!='archive'")
-    elseif view.preset=="long" then filter("d.minutes>30 AND d.location!='archive'")
-    elseif view.preset=="recent" then filter("d.saved>=? AND d.location!='archive'",os.time()-604800)
+        filter("("..fraction..")>0 AND ("..fraction..")<1")
+    elseif view.preset=="quick" then filter("d.minutes<10")
+    elseif view.preset=="long" then filter("d.minutes>30")
+    elseif view.preset=="recent" then filter("d.saved>=?",os.time()-604800)
     elseif view.preset=="pending" then filter("EXISTS(SELECT 1 FROM changes WHERE id=d.id)")
     elseif view.preset=="pinned" then filter("f.pinned=1")
     elseif view.preset=="notebook" then filter("EXISTS(SELECT 1 FROM notebook WHERE parent=d.id)") end

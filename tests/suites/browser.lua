@@ -13,7 +13,7 @@ test("per-view sort, offline tag filter and in-place tagging use real KOReader e
     display.tap(w,"A day old","hold")
     display.tap(w,"Add to Shortlist")
     display.tap(w,"‹ Back")
-    display.tap(w,"Views")
+    display.tap(w,"Filter")
     display.tap(w,"Shortlist")
     eq(w.model.rows[1].title,"A day old")
     eq(#w.model.rows,1)
@@ -42,22 +42,214 @@ test("sync center makes missing items and queued work visible without network",f
     c:close()
 end)
 
-test("user can prepare a trip offline from a saved view",function()
+test("library and settings header text shares a baseline at different font sizes",function()
     local c=catalog()
-    c:ingest({item("hit",{tags={"plan"}}),item("miss")})
-    local w=widget(c,files(c),{notice=function(_,s)error(s)end})
-    w:setView({location="new",tag="plan"})
-    c.config:saveEntry("saved_views","Weekend",w.view)
-    display.paint(w)
-    display.tap(w,"Views")
-    display.tap(w,"My views")
-    display.tap(w,"Weekend")
-    eq(#w.model.rows,1)
-    display.tap(w,"#plan")
-    display.tap(w,"Prepare this view")
-    eq(c.config.downloads.selection,"trip")
+    local w=widget(c,files(c),{hasToken=function()return true end})
+    for _,dims in ipairs({{600,800},{1264,1680},{1794,2194}}) do
+        display.w,display.h=dims[1],dims[2]
+        w:onScreenResize()
+        display.paint(w)
+        local baseline=display.find("Menu").baseline
+        eq(display.find("KOWise").baseline,baseline)
+        eq(display.find("Sync").baseline,baseline)
+        display.tap(w,"Menu")
+        eq(display.find("Settings").baseline,display.find("‹ Back").baseline)
+        display.find("Configured. Tap to change token on save")
+        display.tap(w,"Library")
+        eq(display.find("Settings → Library").baseline,display.find("‹ Back").baseline)
+        display.tap(w,"×")
+    end
+    display.w,display.h=1264,1680
+    c:close()
+end)
+
+test("close, article actions and page arrows share the same column across menus",function()
+    local c=catalog()
+    local docs={}
+    for i=1,16 do docs[i]=item("row-"..i) end
+    c:ingest(docs)
+    local w=widget(c,files(c))
+    for _,dims in ipairs({{600,800},{1264,1680},{1794,2194},{1024,758}}) do
+        display.w,display.h=dims[1],dims[2]
+        w:onScreenResize()
+        display.paint(w)
+        local close=display.find("×")
+        local center=close.x+close.w/2
+        local function checkColumn()
+            for _,box in ipairs(display.items) do
+                if box.text=="×" or box.text=="•••" or box.text=="›" then
+                    assert(math.abs(box.x+box.w/2-center)<=1,box.text)
+                end
+            end
+        end
+        checkColumn()
+        display.tap(w,"•••")
+        eq(w.mode,"detail")
+        display.tap(w,"‹ Back")
+        display.tap(w,"›")
+        eq(w.model.page,2)
+        display.tap(w,"‹")
+        display.tap(w,"Menu")
+        checkColumn()
+        display.tap(w,"Library")
+        checkColumn()
+        display.tap(w,"×")
+        eq(w.mode,"library")
+    end
+    display.w,display.h=1264,1680
+    c:close()
+end)
+
+test("Menu and the title open the first settings page directly",function()
+    local c=catalog()
+    local w=widget(c,files(c))
+    for _,button in ipairs({"Menu","KOWise"}) do
+        display.tap(w,button)
+        eq(w.mode,"settings")
+        eq(w.model.page,1)
+        display.find("Settings")
+        display.find("×")
+        display.find("Reader access token")
+        display.tap(w,"Downloads")
+        display.find("Settings → Downloads")
+        display.tap(w,"Storage")
+        display.find("Settings → Storage")
+        display.find("×")
+        display.tap(w,"‹ Back")
+        eq(w.mode,"downloadSettings")
+        display.tap(w,"‹ Back")
+        eq(w.mode,"settings")
+        display.tap(w,"‹ Back")
+        eq(w.mode,"library")
+    end
+    display.tap(w,"Menu")
+    display.tap(w,"Library")
+    display.find("Settings → Library")
+    display.tap(w,"×")
+    eq(w.mode,"library")
+    eq(#w.stack,0)
+    display.tap(w,"Actions")
+    display.tap(w,"Storage")
     display.tap(w,"List")
-    eq(w.view.preset,"trip")
+    eq(w.mode,"library")
+    c:close()
+end)
+
+local function tapFilter(w,label)
+    display.tap(w,w.model.tools[1].text)
+    while w.model.page<w.model.pages do
+        for _,r in ipairs(w.model.rows) do
+            if r.title==label then return display.tap(w,label) end
+        end
+        w:onNextPage()
+        display.paint(w)
+    end
+    display.tap(w,label)
+end
+
+test("reading filters preserve the tab, combine with downloads and reopen from My views",function()
+    local c=catalog()
+    local f=files(c)
+    local short=item("short",{reading_progress=0.4,word_count=360,html_content="Body",tags={"plan"}})
+    c:ingest({short,item("long",{word_count=9600}),item("other",{location="later",word_count=240})})
+    assert(f:save(short))
+    local w=widget(c,f)
+    tapFilter(w,"Downloaded")
+    eq(#w.model.rows,1)
+    eq(w.model.rows[1].id,"short")
+    tapFilter(w,"In progress")
+    eq(w.view.ready,true)
+    eq(w.view.sort,"opened")
+    eq(w.view.location,"new")
+    eq(w.model.rows[1].id,"short")
+    tapFilter(w,"Downloaded")
+    tapFilter(w,"Long reads")
+    eq(w.model.rows[1].id,"long")
+    tapFilter(w,"Quick reads")
+    eq(w.view.sort,"length")
+    eq(#w.model.rows,1)
+    eq(w.model.rows[1].id,"short")
+    tapFilter(w,"Tags")
+    display.tap(w,"#plan")
+    function w:input(_,_,fn)fn("Weekend")end
+    tapFilter(w,"Save this view")
+    tapFilter(w,"Clear filters")
+    eq(#w.model.rows,2)
+    tapFilter(w,"My views")
+    display.tap(w,"Weekend")
+    eq(w.view.preset,"quick")
+    eq(w.view.tag,"plan")
+    eq(#w.model.rows,1)
+    tapFilter(w,"Quick reads")
+    eq(w.view.preset,nil)
+    eq(w.view.tag,"plan")
+    c:close()
+end)
+
+test("filters follow tab changes and the second filter page works on small screens",function()
+    display.w,display.h=758,1024
+    local c=catalog()
+    local f=files(c)
+    local now=os.date("!%Y-%m-%dT%H:%M:%SZ")
+    c:ingest({item("old"),item("new",{saved_at=now}),item("archived",{location="archive",saved_at=now})})
+    f:pin("old",true)
+    c:edit("new","notes","Local note")
+    local w=widget(c,f)
+    tapFilter(w,"Recent")
+    eq(#w.model.rows,1)
+    eq(w.model.rows[1].id,"new")
+    display.tap(w,"Archive")
+    eq(w.model.rows[1].id,"archived")
+    display.tap(w,"Inbox")
+    tapFilter(w,"Pinned")
+    eq(w.model.rows[1].id,"old")
+    tapFilter(w,"Notebook")
+    eq(#w.model.rows,0)
+    tapFilter(w,"Changes")
+    eq(w.model.rows[1].id,"new")
+    display.w,display.h=1264,1680
+    c:close()
+end)
+
+test("reading time follows the measured title without reserving an empty line",function()
+    local c=catalog()
+    c:ingest({item("short",{word_count=360}),item("long",{title=string.rep("words ",20),word_count=800})})
+    local w=widget(c,files(c))
+    local short=display.find("A day short")
+    local long=display.find(string.rep("words ",20))
+    assert(long.fontSize<short.fontSize and long.h>short.h)
+    for _,r in ipairs(w.model.rows) do
+        local title,meta=display.find(r.title),display.find(r.sub)
+        local gap=meta.y-title.y-title.h
+        assert(gap>=0 and gap<meta.h/4)
+    end
+    c:close()
+end)
+
+test("five articles fit in portrait and the fifth still opens its own menu",function()
+    local c=catalog()
+    local docs={}
+    for i=1,6 do docs[i]=item("row-"..i,{title=string.rep("A longer title ",6)..i,word_count=i*240}) end
+    c:ingest(docs)
+    local w=widget(c,files(c))
+    for _,dims in ipairs({{560,744},{600,800},{1120,1488},{1264,1680},{1794,2194}}) do
+        display.w,display.h=dims[1],dims[2]
+        w:onScreenResize()
+        display.paint(w)
+        eq(#w.model.rows,5)
+        local last=w.model.rows[5]
+        local meta=display.find(last.sub)
+        assert(meta.y+meta.h<display.h-w.foot)
+        display.tap(w,last.title,"hold")
+        eq(w.mode,"detail")
+        eq(w.selected,last.id)
+        w:onBack()
+        w:onNextPage()
+        eq(#w.model.rows,1)
+        eq(w.model.rows[1].id,"row-6")
+        w:onPrevPage()
+    end
+    display.w,display.h=1264,1680
     c:close()
 end)
 
