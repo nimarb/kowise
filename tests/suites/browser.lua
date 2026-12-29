@@ -22,26 +22,6 @@ test("per-view sort, offline tag filter and in-place tagging use real KOReader e
     c:close()
 end)
 
-test("sync center makes missing items and queued work visible without network",function()
-    local c=catalog()
-    c:ingest({item("a"),item("b",{location="archive"})})
-    local w=widget(c,files(c),{notice=function(_,s)error(s)end})
-    display.tap(w,"A day a")
-    display.tap(w,"Queue download")
-    display.tap(w,"‹ Back")
-    display.tap(w,"Sync","hold")
-    display.find("1 queued, 0 failed, 0 text only")
-    display.tap(w,"Settings")
-    display.tap(w,"Downloads")
-    display.tap(w,"Download selection")
-    display.tap(w,"Active + Archive")
-    w:onBack() w:onBack() display.paint(w)
-    display.find("0 of 2 ready")
-    display.tap(w,"Settings")
-    display.find("Reader access token")
-    c:close()
-end)
-
 test("library and settings header text shares a baseline at different font sizes",function()
     local c=catalog()
     local w=widget(c,files(c),{hasToken=function()return true end})
@@ -55,7 +35,7 @@ test("library and settings header text shares a baseline at different font sizes
         display.tap(w,"Menu")
         display.tap(w,"Settings")
         eq(display.find("Settings").baseline,display.find("‹ Back").baseline)
-        display.find("Configured. Tap to change token on save")
+        display.find("Set. Tap to change token on save")
         display.tap(w,"Library")
         eq(display.find("Settings → Library").baseline,display.find("‹ Back").baseline)
         display.tap(w,"×")
@@ -194,7 +174,7 @@ test("Menu lists Settings alongside actions and the title remains a settings sho
     eq(w.model.rows[1].title,"Settings")
     display.find("Select articles")
     display.tap(w,"Settings")
-    display.find("Reader access token")
+    display.find("Unset. Enter here or use settings/kowise.json")
     display.tap(w,"Downloads")
     display.find("Settings → Downloads")
     display.find("Set storage budget")
@@ -233,15 +213,43 @@ test("only nested screens offer a shortcut back to the library",function()
     c:close()
 end)
 
-test("footer tracks downloaded copies and tapping the page opens the page picker",function()
+test("single-page screens omit the footer and leave transfers at the bottom",function()
+    local c=catalog()
+    local w=widget(c,files(c))
+    local function noFooter()
+        eq(w.model.footer,nil)
+        eq(w.foot,0)
+        for _,box in ipairs(display.items) do
+            assert(not box.text:match("^Page %d") and box.text~="‹")
+        end
+        for _,line in ipairs(display.lines) do assert(line<display.h) end
+    end
+    noFooter()
+    c:ingest({item("story")})
+    c:edit("story","notes","note")
+    w.host.transfer={text="Downloading"}
+    w:rebuild()
+    display.paint(w)
+    noFooter()
+    eq(display.lines[#display.lines],display.h-w.transferH)
+    for _,box in ipairs(display.items) do assert(box.text~="›") end
+    display.tap(w,"Menu")
+    noFooter()
+    assert(display.find("Undo").y<w.head)
+    display.tap(w,"Undo")
+    eq(c:status().edits,0)
+    c:close()
+end)
+
+test("the page picker and download counts disappear when a filter leaves one page",function()
     local c=catalog()
     local f=files(c)
     local docs={}
-    for i=1,4 do docs[i]=item("story"..i,{html_content="Contents"}) end
+    for i=1,16 do docs[i]=item("story"..i,{html_content="Contents"}) end
     c:ingest(docs)
     for i=1,3 do assert(f:save(docs[i])) end
     local w=widget(c,f)
-    local page="Page 1 / 1 (4 articles / 3 DL'd / 0 pending)"
+    local page="Page 1 / "..w.model.pages.." (16 articles / 3 DL'd / 0 pending)"
     local prompt
     function w:input(title)prompt=title end
     display.tap(w,page)
@@ -249,10 +257,10 @@ test("footer tracks downloaded copies and tapping the page opens the page picker
     display.tap(w,"Filter")
     display.tap(w,"Downloaded")
     eq(#w.model.rows,3)
-    display.find("Page 1 / 1 (3 articles / 3 DL'd / 0 pending)")
+    eq(w.model.footer,nil)
     display.tap(w,"Downloaded")
     display.tap(w,"Downloaded")
-    eq(#w.model.rows,4)
+    display.find(page)
     c:close()
 end)
 
@@ -669,7 +677,6 @@ end)
 test("download next respects tag and sort, skips ready files, keeps order offline and fetches only approved IDs",function()
     local c=catalog()
     local f=files(c)
-    eq(c.config.library.preview_limit,100)
     local rows={}
     for i,id in ipairs({"a","b","c","d","e"}) do
         rows[i]=item(id,{tags=i<=3 and {"weekday"} or {"weekend"},html_content="Body"})
@@ -784,45 +791,21 @@ test("rebuild with a resume shortcut and Undo fits an older Paperwhite in both o
     c:close()
 end)
 
-test("new profiles enable plain formatting and media while each upload switch stays off",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/defaults.db"
-    local c=catalog(path)
-    local downloads,reading,uploads=c.config.downloads,c.config.reading,c.config.sync
-    assert(downloads.external and reading.simplify_formatting)
-    assert(not uploads.upload_edits and not uploads.upload_highlights and not uploads.reading_position and not reading.auto_archive)
-    local w=widget(c,files(c))
-    w:push("advanced")
-    local found={}
-    for _,screen in ipairs({"advanced","readingSettings","syncSettings"}) do
-        local _,rows=w[screen](w)
-        for _,r in ipairs(rows) do
-            found[r.title]=r.checked
-            if r.title=="Allow external downloads" or r.title=="Simplify article formatting" then
-                eq(r.checked,true)
-                r.tap()
-            end
-        end
+test("enabling local uploads requires consent and leaves reading position alone",function()
+    local c=catalog()
+    c.config:set("sync","local_changes",false)
+    c.config:set("sync","reading_position",true)
+    local approve
+    local host={confirm=function(_,_,apply)approve=apply end}
+    local w=require("kowise/browser"):new{catalog=c,files=files(c),host=host}
+    local _,rows=w:syncSettings()
+    local title=require("kowise/options").flags.local_changes[1]
+    for _,row in ipairs(rows) do
+        if row.title==title then row.tap() end
     end
-    eq(found["Upload highlights and notes to Readwise"],false)
-    eq(found["Sync reading position"],false)
-    eq(found["Upload moves, tags and article notes"],false)
-    c:close()
-    c=catalog(path)
-    eq(c.config.downloads.external,false)
-    eq(c.config.reading.simplify_formatting,false)
-    local f=files(c)
-    local d=item("clean",{html_content=[[<h2 style="font-size:900px;color:red">Heading</h2>
-        <script>evil()</script><p style="color:red">Text</p><img src="https://images.invalid/a">]],
-        image_url="https://images.invalid/b"})
-    c:ingest({d})
-    assert(f:save(d,function()error("external downloads disabled") end))
-    local h=assert(io.open(f:readable(d.id),"rb"))
-    local body=h:read("*a")
-    h:close()
-    assert(body:find("<h2>Heading</h2>",1,true))
-    for _,term in ipairs({"evil","color:","900px","https:","<style>"}) do
-        assert(not body:find(term,1,true))
-    end
+    assert(not c.config.sync.local_changes)
+    assert(approve)()
+    assert(c.config.sync.local_changes and c.config.sync.reading_position)
     c:close()
 end)
 

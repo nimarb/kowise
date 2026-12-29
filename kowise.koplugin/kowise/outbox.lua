@@ -133,6 +133,7 @@ return function(Catalog,str,tagNames)
     -- contributes to the badge, even when individual upload switches are off.
     function Catalog:status()
         local sync=self.config.sync
+        local uploads=sync.local_changes and 1 or 0
         local r=self.db:one([[SELECT
             (SELECT count(*) FROM changes) AS edits,
             (SELECT count(*) FROM notebook WHERE status IN ('queued','note','review','sending')) AS highlights,
@@ -141,7 +142,7 @@ return function(Catalog,str,tagNames)
             (SELECT count(*) FROM changes WHERE state='queued' AND CASE WHEN field='reading_progress' THEN ? ELSE ? END)
             +(SELECT count(*) FROM notebook WHERE status IN ('queued','note') AND ?) AS waiting,
             EXISTS(SELECT 1 FROM documents) AS has_docs]],
-            sync.reading_position and 1 or 0,sync.upload_edits and 1 or 0,sync.upload_highlights and 1 or 0)
+            sync.reading_position and 1 or 0,uploads,uploads)
         r.pending=r.waiting+r.review
         r.localOnly=r.edits+r.highlights-r.pending
         return r
@@ -149,7 +150,7 @@ return function(Catalog,str,tagNames)
     function Catalog:changeLabel(op)
         local state=op.state or op.status
         if state=="review" or state=="sending" then return "Needs review" end
-        local key=not op.field and "upload_highlights" or op.field=="reading_progress" and "reading_position" or "upload_edits"
+        local key=op.field=="reading_progress" and "reading_position" or "local_changes"
         return self.config.sync[key] and "Waiting to upload" or "Local only"
     end
 

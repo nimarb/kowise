@@ -192,7 +192,6 @@ test("Download now targets only one body without refreshing, posting pending edi
     local c=h.catalog
     c:ingest({item("specific"),item("also")})
     c:edit("also","location","archive")
-    c.config:set("sync","upload_edits",true)
     local requests={}
     helpers.transport.fetch=function(q)
         requests[#requests+1]=q.op.."/"..tostring(q.id)
@@ -271,13 +270,18 @@ test("Pending pages reach every change and highlight, uploads have independent l
         marks[i]={text="Point "..i,drawer="lighten",pos0=id}
     end
     c:capture(f:readable(d.id),marks,0.2)
+    c.config:set("library","preview_limit",0)
+    c.config:set("sync","local_changes",false)
     local w=widget(c,f)
-    display.find("Page 1 / 1 (0 articles / 0 DL'd / 0 pending)")
-    c.config:set("sync","upload_edits",true) c.config:set("sync","upload_highlights",true)
+    w:setView({location="archive"})
+    display.paint(w)
+    local page="Page 1 / "..w.model.pages.." (130 articles / 0 DL'd / "
+    display.find(page.."0 pending)")
+    c.config:set("sync","local_changes",true)
     w:rebuild() display.paint(w)
-    display.find("Page 1 / 1 (0 articles / 0 DL'd / 260 pending)")
+    display.find(page.."260 pending)")
     display.tap(w,"Sync","hold")
-    display.tap(w,"Pending & review")
+    display.tap(w,"Unsynced Changes")
     local count=0
     repeat
         count=count+#w.model.rows

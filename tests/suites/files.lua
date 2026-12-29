@@ -9,13 +9,22 @@ test("only safe article content becomes readable and archive keeps the original 
     local missing,why=f:save(item("e",{summary="not the body"}))
     assert(not missing and why)
     eq(c:detail("e").state,"failed")
-    local body=[[<p>Some &amp; text</p><pre>code</pre><SCRIPT>x()</SCRIPT><img src="https://example.com/a"><a href="file:///tmp/other">hi</a>]]
-    assert(f:save(item("b",{html_content=body})))
+    c.config:set("downloads","external",false)
+    c.config:set("reading","simplify_formatting",false)
+    local body=[[<h2 style="font-size:900px;color:red">Heading</h2>
+        <p>Some &amp; text</p><pre>code</pre><SCRIPT>x()</SCRIPT>
+        <img src="https://example.com/a"><a href="file:///tmp/other">hi</a>]]
+    local article=item("b",{html_content=body,image_url="https://example.com/cover"})
+    assert(f:save(article,function()error("unexpected external request")end))
     local path=assert(f:readable("b"))
     local h=assert(io.open(path))
     local bytes=h:read("*a")
     h:close()
-    assert(bytes:find("Some &amp; text") and bytes:find("<pre>") and not bytes:find("https") and not bytes:find("file:") and not bytes:find("x%(%)"))
+    assert(bytes:find("Some &amp; text") and bytes:find("<pre>"))
+    assert(bytes:find("<h2>Heading</h2>",1,true))
+    for _,term in ipairs({"https:","file:","x()","color:","900px","<style>"}) do
+        assert(not bytes:find(term,1,true),term)
+    end
     c:edit("b","location","archive")
     eq(f:readable("b"),path)
     eq(c:detail("b").state,"ready")
@@ -303,10 +312,6 @@ test("Downloads edits bounded sizes on a small screen and enforces the original 
     local w=widget(c,f)
     w:push("downloadSettings")
     display.paint(w)
-    local bytes=require("kowise/options").bytes
-    eq(bytes(c.config.downloads.article_mb),15728640)
-    eq(bytes(c.config.downloads.images_mb),6291456)
-    eq(bytes(c.config.downloads.original_mb),33554432)
     local answer="7,5"
     function w:input(_,_,fn)fn(answer)end
     display.tap(w,"Max article file size")

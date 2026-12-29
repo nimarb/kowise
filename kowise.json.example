@@ -30,9 +30,8 @@
     "finish_tag": ""
   },
   "sync": {
-    "offline": false,
-    "upload_edits": false,
-    "upload_highlights": false,
+    "airplane_mode": false,
+    "local_changes": true,
     "reading_position": false
   }
 }

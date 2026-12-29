@@ -48,7 +48,7 @@ test("a cached Reader position resumes once, native rounding never echoes, a pag
     c:ingest({d})
     assert(f:save(d))
     local path=f:readable(d.id)
-    c.config:set("sync","offline",true)
+    c.config:set("sync","airplane_mode",true)
     local current=1
     local saved={}
     local jumps=0

@@ -72,7 +72,7 @@ function Transfer:report(q,delay)
     if self.host then
         local w=self.host.browser
         local refresh=w and previous~=self.item and
-            (w.mode=="sync" or w.mode=="downloadSettings" or w.mode=="downloads" or w.mode=="detail" and
+            (w.mode=="sync" or w.mode=="downloadSettings" or w.mode=="detail" and
             (w.selected==previous or w.selected==self.item))
         if w and w.mode=="library" and previous~=self.item then
             for _,r in ipairs(w.model.rows) do
@@ -179,7 +179,7 @@ end
 
 local function whenReady(host,browser,online,start)
     local c=host.catalog
-    if online and c.config.sync.offline then host:notice("Turn off Stay offline in Settings to use Readwise.") return end
+    if online and c.config.sync.airplane_mode then host:notice("Turn off Airplane mode in Settings to use Readwise.") return end
     if online and not host:hasToken() then
         if browser then browser:push("settings") else host:show("settings") end
         return
@@ -188,7 +188,7 @@ local function whenReady(host,browser,online,start)
     host.requested=ticket
     local function run()
         if current or host.requested~=ticket or browser and browser.closed or c~=host.catalog
-            or online and (c.config.sync.offline or token~=host:token()) then return end
+            or online and (c.config.sync.airplane_mode or token~=host:token()) then return end
         host.requested=nil
         start(token)
     end

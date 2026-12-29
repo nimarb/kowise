@@ -31,7 +31,7 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 
 | [kowise.json](kowise.json.example) option | Default | Description |
 |---|---|---|
-| `token` | Unset | Your [Readwise access token](https://readwise.io/access_token). Changing it in KOWise disables all three upload options. |
+| `token` | Unset | Your [Readwise access token](https://readwise.io/access_token). Replacing an existing token in KOWise disables uploads. |
 | `library.preview_limit` | `100` | Previews per batch for Library and separately for Feed when selected. `0` loads the full inventory. |
 | `library.locations` | All locations + Feed | Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
 | `library.tabs` | From layout | One to five named tabs in display order, e.g. `[{"name":"Inbox","location":"inbox"},{"name":"Travel","location":"all","tag":"travel"}]`. |
@@ -56,14 +56,13 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `reading.simplify_formatting` | `true` | Use consistent text size and color in newly downloaded articles. |
 | `reading.auto_archive` | `false` | Archive articles when KOReader marks them finished. |
 | `reading.finish_tag` | `""` | Tag to add when an article is finished. Leave empty to disable. |
-| `sync.offline` | `false` | Block KOWise network requests without changing Wi-Fi settings. |
-| `sync.upload_edits` | `false` | Send moves, seen status, tags and article notes to Reader on sync. |
-| `sync.upload_highlights` | `false` | Send highlights and their notes to Readwise on sync. |
+| `sync.airplane_mode` | `false` | Block KOWise network requests without changing Wi-Fi settings. |
+| `sync.local_changes` | `true` | Send moves, seen status, tags, article notes, highlights and their notes to Reader on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
 
 ### Filtering the library
 
-You can tap the page number to jump to a page. Hold **Sync** and choose **Pending & review** to inspect changes.
+You can tap the page number to jump to a page. Hold **Sync** and choose **Unsynced Changes** to inspect changes.
 
 Tap and hold a Tab to edit / replace it. With **Saved views** you can remember your favourite filters and sort order via a tab.
 
