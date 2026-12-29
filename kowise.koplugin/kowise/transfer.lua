@@ -8,6 +8,11 @@ local Transfer={}
 Transfer.__index=Transfer
 local current
 
+function Transfer.isOpen(path)
+    local host=current and current.host
+    return host and host.ui.document and host.ui.document.file==path
+end
+
 function Transfer.attach(host)
     if not current then return end
     if current.profile~=host:profile() then
@@ -67,7 +72,7 @@ function Transfer:report(q,delay)
     if self.host then
         local w=self.host.browser
         local refresh=w and previous~=self.item and
-            (w.mode=="sync" or w.mode=="downloads" or w.mode=="detail" and
+            (w.mode=="sync" or w.mode=="downloadSettings" or w.mode=="downloads" or w.mode=="detail" and
             (w.selected==previous or w.selected==self.item))
         if w and w.mode=="library" and previous~=self.item then
             for _,r in ipairs(w.model.rows) do
@@ -113,7 +118,7 @@ local function finish(job,ok,result)
     if not host or host.catalog~=job.catalog then job.catalog:close() end
     if not host then return end
     local summary={text=message,finished=true,complete=complete,resumable=resumable and true or false,
-        cleanup=message=="Storage budget reached"}
+        budgetReached=message=="Storage budget reached"}
     if not complete then summary.completed,summary.total=job.completed,job.total end
     host.transferResult=summary
     local browser=host.browser

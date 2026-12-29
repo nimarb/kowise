@@ -15,7 +15,7 @@ local normal={sync=true,refresh=true}
 function Operations.new(c,kind,ids,view)
     assert(Operations.names[kind])
     if kind=="download" then assert(type(ids)=="table" and #ids>0 and #ids<=100) end
-    local plan={kind=kind,ids=ids,scope=c.config.downloads.selection,limit=c.config.downloads.per_sync,
+    local plan={kind=kind,ids=ids,scope=c.config.downloads.selection,
         cap=c.config.library.preview_limit,source=c.config.source,phase="preview"}
     if preview[kind] then
         plan.section=Sources.section(view and view.location)
@@ -33,7 +33,7 @@ end
 function Operations.compatible(c,plan)
     if localOnly[plan.kind] then return true end
     return plan.cap==c.config.library.preview_limit and plan.source==c.config.source
-        and plan.limit==c.config.downloads.per_sync and plan.scope==c.config.downloads.selection
+        and plan.scope==c.config.downloads.selection
 end
 
 function Operations.discard(c)
@@ -114,11 +114,15 @@ function Operations.execute(job,active,options,token)
             elseif err then result.message="Tag list incomplete: "..err end
         end
     end
+    if kind=="prepare" and plan.phase=="verify" then
+        result.error=files:trim(process)
+        if result.error then return result end
+    end
     if kind=="verify" or kind=="prepare" then
         plan.phase="verify"
         c:saveState("paused_job",plan)
         local scope=kind=="prepare" and plan.scope or nil
-        total=scope and files:counts(scope).ready or files:storage().copies
+        total=scope and files:counts(scope).ready or files:copyCount()
         local failed,err,checked=files:verify(plan,function(rows,n)
             completed=n
             return task("Verifying downloads: "..n.." checked",function()

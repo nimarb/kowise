@@ -8,7 +8,7 @@ local function feed(id,overrides)
     return d
 end
 
-test("Feed is opt-in and keeps the meaning of saved locations",function()
+test("Feed and all locations are selected by default and respect saved locations",function()
     local Sources=require("kowise/sources")
     eq(Sources.fromList({"inbox","later","archive","shortlist"}),nil)
     eq(Sources.selected().feed,nil)
@@ -16,16 +16,16 @@ test("Feed is opt-in and keeps the meaning of saved locations",function()
     eq(Sources.fromList({"feed","inbox"}),"new,feed")
     eq(Sources.fromList({"inbox","later","archive","shortlist","feed"}),"new,later,archive,shortlist,feed")
     eq(table.concat(Sources.list(Sources.selected("new,feed")),","),"inbox,feed")
-    eq(catalog().config.source,"new")
+    eq(catalog().config.source,"new,later,archive,shortlist,feed")
 end)
 
-test("Read mode keeps Feed downloads within the preview and sync limits",function()
+test("Read mode keeps Feed downloads within the preview and recent article limits",function()
     local c=catalog()
     local f=files(c)
     c.config:set("library","feed_mode","read")
     c.config:set("library","locations",{"feed"})
     c.config:set("library","preview_limit",4)
-    c.config:set("downloads","per_sync",2)
+    c.config:set("downloads","recent_count",2)
     local lists,bodies=0,0
     local function api(q)
         if q.op=="list" then
@@ -41,7 +41,7 @@ test("Read mode keeps Feed downloads within the preview and sync limits",functio
         bodies=bodies+1
         return listed({feed(q.id,{html_content="<p>Body</p>"})})
     end
-    local outcome=sync(c,api,{files=f,limit=2})
+    local outcome=sync(c,api,{files=f})
     eq(outcome.error,nil)
     eq(outcome.ready,2)
     eq(lists,1)
@@ -58,13 +58,12 @@ test("Read mode keeps Feed downloads within the preview and sync limits",functio
 end)
 
 test("Library and Feed each get the full limit and turn pages independently",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/feed-pages.db",758)
-    c.config:set("library","locations",{"inbox","feed"})
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/feed-pages.db")
     local calls={}
     helpers.transport.fetch=function(q)
         eq(q.op,"list")
         eq(q.page_size,100)
-        local key=q.cursor or q.location
+        local key=q.cursor or q.location or "library"
         calls[#calls+1]=key
         local rows={}
         for i=1,100 do rows[i]=item(key..i,{location=q.location}) end
@@ -73,7 +72,7 @@ test("Library and Feed each get the full limit and turn pages independently",fun
     eq(sync(c,helpers.transport.fetch).error,nil)
     eq(c:page({location="all"}).count,100)
     eq(c:page({location="feed"}).count,100)
-    eq(files(c):counts("active").total,100)
+    eq(files(c):counts("active").total,50)
     local w=helpers.machine(c).browser
     local function nextBatch()
         w:turn(w.model.pages-1)
@@ -96,7 +95,7 @@ test("Library and Feed each get the full limit and turn pages independently",fun
     display.tap(w,"›")
     eq(c:batchState("feed").number,2)
     eq(c:batchState("library").number,2)
-    eq(table.concat(calls,","),"new,feed,feed-next,new-next")
+    eq(table.concat(calls,","),"library,feed,feed-next,library-next")
     c:close()
 end)
 

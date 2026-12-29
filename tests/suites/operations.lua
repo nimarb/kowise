@@ -54,6 +54,7 @@ test("tag sync resumes after restart without reloading articles or losing cached
     local c=catalog(path)
     c.config:set("downloads","selection","manual")
     c.config:set("library","preview_limit",1)
+    c.config:set("library","locations",{"inbox"})
     local pages,articles=0,0
     helpers.transport.fetch=function(q,token)
         if q.op=="list" then
@@ -95,11 +96,10 @@ test("tag sync resumes after restart without reloading articles or losing cached
     c:close()
 end)
 
-test("resuming a paused selection retains ID order and the original file budget",function()
+test("resuming a paused selection retains ID order",function()
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/resume-files.db")
     local h=machine(c)
     local calls={}
-    c.config:set("downloads","per_sync",2)
     c.config:set("sync","upload_edits",true)
     c:ingest({item("a"),item("b"),item("c")})
     c:edit("a","notes","pending")
@@ -115,9 +115,9 @@ test("resuming a paused selection retains ID order and the original file budget"
     display.paint(h.browser)
     assert(display.find("Resume"))
     h:resumeTransfer()
-    eq(table.concat(calls,","),"b,a,a")
+    eq(table.concat(calls,","),"b,a,a,c")
     eq(c:state("paused_job"),nil)
-    eq(c:detail("c").state,"queued")
+    eq(c:detail("c").state,"ready")
     eq(c:status().edits,1)
     c:close()
 end)
@@ -153,7 +153,7 @@ test("offline preparation retries and verifies only the selection without upload
     c:close()
 end)
 
-test("a profile storage budget pauses before overflow and offers manual cleanup",function()
+test("a profile storage budget pauses before overflow and opens Downloads",function()
     local c=catalog(os.getenv("KOWISE_TMPDIR").."/quota.db")
     local h=machine(c)
     c.config:set("downloads","storage_mb",0.1)
@@ -165,8 +165,8 @@ test("a profile storage budget pauses before overflow and offers manual cleanup"
     eq(h.transferResult.text,"Storage budget reached")
     assert(h.files:usage()<=104858)
     display.paint(h.browser)
-    display.tap(h.browser,"Review")
-    eq(h.browser.mode,"storage")
+    display.tap(h.browser,"Budget")
+    eq(h.browser.mode,"downloadSettings")
     c.config:set("downloads","storage_mb",1)
     h:resumeTransfer()
     assert(h.files:readable("quota2"))

@@ -1,5 +1,5 @@
-local Sources=require("kowise/sources")
 local Options=require("kowise/options")
+local Sources=require("kowise/sources")
 local json=require("dkjson")
 local Sync={}
 Sync.__index=Sync
@@ -270,29 +270,34 @@ function Sync:download(options,result)
     local scope,list=plan.scope,plan.ids
     files:recover()
     local cap=self.c.config.library.preview_limit
-    local remaining=Options.downloadLimit(self.c.config,plan.limit)
+    -- Keep a one-off download readable until the next sync.
+    local keep=list and #list==1 and list[1]
+    local err=files:trim(options.process,nil,keep)
+    if err then return err end
+    local remaining=list and #list or files:counts(scope).eligible
     local prior=plan.attempted or 0
-    local budget=remaining
-    remaining=math.max(0,remaining-prior)
+    local total=list and #list or prior+remaining
     local function attempted()
         remaining=remaining-1
         plan.attempted=prior+result.ready+result.failed
         self.c:saveState("paused_job",plan)
     end
-    if budget==math.huge then budget=nil end
-    if list then
-        budget=math.min(budget or math.huge,#list)
-    elseif budget then
-        local counts=files:counts(scope)
-        budget=math.min(budget,prior+counts.eligible)
-    end
-    local function take(raw)
+    local function take(raw,location)
         local ok,reason=files:save(raw,self.request,options.process)
+        if not ok and reason=="Storage budget reached" then
+            local before=files:usage()
+            local stopped=files:trim(options.process,raw.id,keep)
+            if stopped then return stopped end
+            if files:usage()>=before then return reason end
+            files:recover()
+            ok,reason=files:save(raw,self.request,options.process)
+        end
         if not ok and (reason=="Paused" or reason=="Storage budget reached"
             or reason=="Storage unavailable or low" or reason=="Write failed") then return reason end
         if ok then result.ready=result.ready+1 else result.failed=result.failed+1 end
         attempted()
         if reason=="Paused" then return reason end
+        if ok then return files:trim(options.process,nil,keep,location) end
     end
     local function batches(location)
         local key="body_scan_"..location
@@ -308,8 +313,9 @@ function Sync:download(options,result)
                 return response.reason or "Batch interrupted"
             end
             for _,raw in ipairs(response.data.results) do
-                if files:jobs(scope,1,raw.id)[1] then
-                    local err=take(raw)
+                local job=files:jobs(scope,1,raw.id)[1]
+                if job then
+                    local err=take(raw,job.location)
                     if err then return err end
                     if remaining<=0 then return end
                 end
@@ -337,11 +343,12 @@ function Sync:download(options,result)
     while remaining>0 do
         local job=nextJob()
         if not job then break end
-        if files:remaining()==0 then return 'Storage budget reached' end
         local loc=job.location
         -- A location batch has its own cursor. In limited mode it could walk
         -- the entire account looking for a handful of particular IDs.
-        local dense=cap==0 and not list and remaining>=10 and (scope=="active" or scope=="library")
+        local key=loc=="archive" and "archived_count" or "recent_count"
+        local dense=cap==0 and self.c.config.downloads[key]==0 and not list
+            and remaining>=10 and (scope=="active" or scope=="library")
             and (loc=="new" or loc=="later" or loc=="shortlist" or loc=="archive")
             and not tried[loc] and (job.priority or 0)==0 and (job.pinned or 0)==0
         if dense then
@@ -352,8 +359,9 @@ function Sync:download(options,result)
             local err=batches(loc)
             if err then return err end
         else
-            local response=self.request({op="body",id=job.id,
-                completed=prior+result.ready+result.failed,total=budget,
+            -- Allow space for the Reader JSON envelope around a large article.
+            local response=self.request({op="body",id=job.id,cap=Options.bytes(Options.limits.article_mb.max+1),
+                completed=prior+result.ready+result.failed,total=total,
                 label="Downloading: "..result.ready.." ready"})
             if not validPage(response) and not response.oversize then return response.reason or "Download interrupted" end
             local raw=not response.oversize and response.data.results[1]
@@ -362,7 +370,7 @@ function Sync:download(options,result)
                 result.failed=result.failed+1
                 attempted()
             else
-                local err=take(raw)
+                local err=take(raw,job.location)
                 if err then return err end
             end
         end

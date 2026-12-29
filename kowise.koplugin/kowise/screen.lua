@@ -117,7 +117,7 @@ function Panel:onSwipe(_,g)
     if self.mode=="library" and not self.picks and g.pos and (g.direction=="west" or g.direction=="east") then
         local i=floor((g.pos.y-self.start)/self.rowh)+1
         local article=self.model.rows[i]
-        if article and article.article and self.catalog.config.reading[g.direction=="west" and "swipe_left" or "swipe_right"]~="page" then
+        if article and article.article and self.catalog.config.library[g.direction=="west" and "swipe_left" or "swipe_right"]~="page" then
             self:invoke(function()self:swipeArticle(article.id,g.direction)end)
             return true
         end
@@ -347,9 +347,9 @@ function Panel:paintTo(bb,x,y)
         local control=math.max(side,scale(96))
         track(bb,x,top,w,state)
         label(bb,x+pad,top+heavy,w-control-2*pad,self.transferH-heavy,state.text,15,true)
-        label(bb,x+w-side,top+heavy,side,self.transferH-heavy,state.cleanup and "Review" or state.resumable and "Resume" or state.finished and "Dismiss" or "Pause",15,true,"center")
+        label(bb,x+w-side,top+heavy,side,self.transferH-heavy,state.budgetReached and "Budget" or state.resumable and "Resume" or state.finished and "Dismiss" or "Pause",15,true,"center")
         hit(x+w-control,top,control,self.transferH,function()
-            if state.cleanup then self:push("storage")
+            if state.budgetReached then self:push("downloadSettings")
             elseif state.resumable then self.host:resumeTransfer()
             elseif state.finished then self.host:dismissTransfer() else self.host:pauseTransfer() end
         end)

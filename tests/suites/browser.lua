@@ -138,7 +138,7 @@ test("toolbar, footer and side controls stay aligned through edits and transfers
         display.tap(w,"Menu")
         display.tap(w,"Undo")
         eq(w.model.header[3],nil)
-        display.tap(w,"Storage")
+        display.tap(w,"Settings")
         assert(math.abs(center("×")-edge)<=1)
         display.tap(w,"×")
         w.host.transfer={text="Downloading"}
@@ -178,9 +178,8 @@ test("progress, mixed covers and checkboxes preserve article alignment",function
     display.tap(w,"☐")
     eq(display.checked(first.title),true)
     display.tap(w,"Cancel")
-    display.tap(w,"Menu")
     display.tap(w,"Settings")
-    display.tap(w,"Reading")
+    display.tap(w,"Library")
     eq(display.find("Compact list").x,display.find("More titles, no covers").x)
     eq(display.find("Compact list").x,display.find("Swipe left").x)
     c:close()
@@ -194,15 +193,11 @@ test("Menu lists Settings alongside actions and the title remains a settings sho
     eq(w.model.header[3],nil)
     eq(w.model.rows[1].title,"Settings")
     display.find("Select articles")
-    display.find("Storage")
     display.tap(w,"Settings")
     display.find("Reader access token")
     display.tap(w,"Downloads")
     display.find("Settings → Downloads")
-    display.tap(w,"Storage")
-    display.find("Settings → Storage")
-    display.tap(w,"‹ Back")
-    eq(w.mode,"downloadSettings")
+    display.find("Set storage budget")
     display.tap(w,"‹ Back")
     eq(w.mode,"settings")
     display.tap(w,"‹ Back")
@@ -621,7 +616,7 @@ test("older Paperwhite rotation keeps the first visible article on screen and th
 end)
 
 test("limits are editable on a small Paperwhite without syncing and persist independently",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/settings.db",758)
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/settings.db")
     c.config:set("library","locations",{"inbox","later","archive","shortlist"})
     local confirm=false
     local h={hasToken=function()return true end,notice=function(_,s)error(s) end,
@@ -655,9 +650,9 @@ test("limits are editable on a small Paperwhite without syncing and persist inde
     answer="5"
     w:onBack() display.paint(w)
     display.tap(w,"Downloads")
-    display.tap(w,"Downloads per sync")
+    display.tap(w,"Number of recent articles kept downloaded")
     c:close()
-    eq(c.config.downloads.per_sync,5)
+    eq(c.config.downloads.recent_count,5)
     eq(c.config.library.preview_limit,25)
     w:onBack() display.paint(w)
     display.tap(w,"Advanced")
@@ -666,20 +661,18 @@ test("limits are editable on a small Paperwhite without syncing and persist inde
     confirm=true
     display.tap(w,"Full inventory")
     eq(c.config.library.preview_limit,0)
-    eq(c.config.downloads.per_sync,5)
+    eq(c.config.downloads.recent_count,5)
     display.w,display.h=1264,1680
     c:close()
 end)
 
 test("download next respects tag and sort, skips ready files, keeps order offline and fetches only approved IDs",function()
-    local c=catalog(nil,1264)
+    local c=catalog()
     local f=files(c)
     eq(c.config.library.preview_limit,100)
-    eq(c.config.downloads.per_sync,10)
-    c.config:set("downloads","per_sync",2)
     local rows={}
     for i,id in ipairs({"a","b","c","d","e"}) do
-        rows[i]=item(id,{tags=i==1 and {} or {"weekend"},html_content="Body"})
+        rows[i]=item(id,{tags=i<=3 and {"weekday"} or {"weekend"},html_content="Body"})
     end
     c:ingest(rows)
     f:save(rows[2])
@@ -687,12 +680,12 @@ test("download next respects tag and sort, skips ready files, keeps order offlin
     w:setView({location="new",sort="title",reverse=true,tag="weekend"})
     display.paint(w)
     display.tap(w,"Menu")
-    display.tap(w,"Download next 2")
+    display.tap(w,"Download next 10")
     display.find("1. A day e")
     display.find("2. A day d")
     eq(#f:jobs("manual",3),0)
     display.tap(w,"Queue for sync")
-    w:setView({location="new",sort="title"})
+    w:setView({location="new",sort="title",tag="weekday"})
     local jobs=f:jobs("manual",3)
     eq(#jobs,2)
     eq(jobs[1].id,"e")
@@ -710,7 +703,7 @@ test("download next respects tag and sort, skips ready files, keeps order offlin
     end
     display.paint(w)
     display.tap(w,"Menu")
-    display.tap(w,"Download next 2")
+    display.tap(w,"Download next 10")
     display.find("1. A day a")
     display.find("2. A day c")
     display.tap(w,"Download now")
@@ -773,7 +766,7 @@ test("rebuild with a resume shortcut and Undo fits an older Paperwhite in both o
     f:save(d)
     c:capture(f:readable("last"),nil,0.12)
     c:edit("other","notes","note")
-    c.config:set("reading","large_text",true)
+    c.config:set("library","large_text",true)
     local w=widget(c,f)
     for _,size in ipairs({{600,800},{800,600},{758,1024},{1024,758}}) do
         display.w,display.h=size[1],size[2]
@@ -785,6 +778,7 @@ test("rebuild with a resume shortcut and Undo fits an older Paperwhite in both o
         display.tap(w,"Select articles")
         display.find("Review")
         display.tap(w,"Cancel")
+        display.tap(w,"‹ Back")
     end
     display.w,display.h=1264,1680
     c:close()
@@ -792,9 +786,9 @@ end)
 
 test("new profiles enable plain formatting and media while each upload switch stays off",function()
     local path=os.getenv("KOWISE_TMPDIR").."/defaults.db"
-    local c=catalog(path,758)
+    local c=catalog(path)
     local downloads,reading,uploads=c.config.downloads,c.config.reading,c.config.sync
-    assert(downloads.external and downloads.covers and downloads.inline_images and reading.simplify_formatting)
+    assert(downloads.external and reading.simplify_formatting)
     assert(not uploads.upload_edits and not uploads.upload_highlights and not uploads.reading_position and not reading.auto_archive)
     local w=widget(c,files(c))
     w:push("advanced")
@@ -813,7 +807,7 @@ test("new profiles enable plain formatting and media while each upload switch st
     eq(found["Sync reading position"],false)
     eq(found["Upload moves, tags and article notes"],false)
     c:close()
-    c=catalog(path,758)
+    c=catalog(path)
     eq(c.config.downloads.external,false)
     eq(c.config.reading.simplify_formatting,false)
     local f=files(c)
@@ -926,8 +920,8 @@ test("manual sync on tap, details on hold, configurable row swipes and optional 
     display.tap(w,"Sync")
     eq(#calls,1)
     eq(calls[1][1],"sync")
-    w:push("readingSettings")
-    display.paint(w)
+    display.tap(w,"KOWise")
+    display.tap(w,"Library")
     display.tapCheckbox(w,"Continue reading",true)
     display.tap(w,"Swipe left")
     display.tapCheckbox(w,"Archive",false)
@@ -950,6 +944,6 @@ test("manual sync on tap, details on hold, configurable row swipes and optional 
     display.tap(w,"Undo")
     display.tap(w,"‹ Back")
     eq(c:detail("action").location,"new")
-    eq(c.config.reading.swipe_left,"archive")
+    eq(c.config.library.swipe_left,"archive")
     c:close()
 end)

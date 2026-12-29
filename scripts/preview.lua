@@ -47,7 +47,6 @@ local function seed(plugin)
     local c=plugin.catalog
     if c:state("sample_library") then return end
     c.config:set("sync","offline",true)
-    c.config:set("library","locations",{"inbox","later","archive","shortlist"})
     local rows={}
     for i,story in ipairs(samples) do
         local tag=story[2]

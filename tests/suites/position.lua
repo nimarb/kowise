@@ -159,6 +159,7 @@ end)
 
 test("limited sync refreshes only one recently read copy beyond the preview window",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     local f=files(c)
     c.config:set("library","preview_limit",1)
     c.config:set("sync","reading_position",true)

@@ -61,7 +61,7 @@ end)
 test("an unlimited dense library uses a resumable body pass that never advances inventory",function()
     local c=catalog()
     c.config:set("library","preview_limit",0)
-    c.config:set("downloads","per_sync",0)
+    c.config:set("downloads","recent_count",0)
     local f=files(c)
     local docs={}
     for i=1,15 do docs[i]=item("dense-"..i,{html_content="Text"}) end

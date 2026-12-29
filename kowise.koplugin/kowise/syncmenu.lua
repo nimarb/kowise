@@ -1,5 +1,4 @@
 local Operations=require("kowise/operations")
-local Options=require("kowise/options")
 local Selection=require("kowise/selection")
 return function(Browser,row,scopes)
     function Browser:selection()
@@ -21,19 +20,14 @@ return function(Browser,row,scopes)
     function Browser:downloads()
         local scope=self.catalog.config.downloads.selection
         local counts=self.files:counts(scope)
-        local free=self.files.free()
-        local space=free and math.floor(free/1048576).." MiB free" or "Storage unavailable"
         local function list(preset,ready)
             self:setView({preset=preset,scope=scope,ready=ready,sort="saved"})
         end
-        return "Downloads",{
-            row(counts.ready.." readable",math.ceil(counts.bytes/1048576).." MiB saved, "..space,function()list(nil,true)end),
+        return "Download status",{
+            row(counts.ready.." readable",math.ceil(counts.bytes/1048576).." MiB saved",function()list(nil,true)end),
             row((counts.total-counts.ready).." still needed",scopes[scope].." (includes pins and queue)",function()list("missing")end),
             row(counts.failed.." failed or missing","Tap an item to see why",function()list("failed")end),
             row(counts.partial.." with missing media","Text available offline",function()list("partial")end),
-            row("Storage reserve","Keep at least 256 MiB free",function()
-                self:text("Storage",space.."\n\nDownloads stop before the 256 MiB reserve. Archive, sync and changes to your selection leave existing files intact.")
-            end),
         }
     end
     function Browser:activity()
@@ -114,17 +108,13 @@ return function(Browser,row,scopes)
                 function()h:start(self,"sync")end)
         end
         local record=c:state("last_transfer") or {}
-        if paused and record.message=="Storage budget reached" then
-            add("Review downloads","Storage budget reached. Choose what to keep",function()self:push("cleanup",{})end)
-        end
         if c.config.sync.offline then add("Stay offline","Open sync settings",function()self:push("syncSettings")end) end
         add(counts.ready.." of "..counts.total.." ready",counts.queued.." queued, "..counts.failed.." failed, "..counts.partial.." text only",
             function()self:push("downloads")end)
         if not h.transfer and not paused then
             add("Prepare for offline reading",(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
-                local n=Options.downloadLimit(c.config)
                 local message=("%d of %d missing. Download up to %d copies, including retries, then verify this selection? No uploads or refresh."):format(
-                    counts.total-counts.ready,counts.total,math.min(counts.eligible+counts.retryable,n))
+                    counts.total-counts.ready,counts.total,counts.eligible+counts.retryable)
                 h:confirm(message,function()h:start(self,"prepare")end)
             end)
         end
@@ -133,7 +123,7 @@ return function(Browser,row,scopes)
         add("Sync diagnostics",record.message or "Last success, errors and retry",
             function()self:push("diagnostics")end)
         add("Settings","Account, library, downloads and sync",function()self:push("settings")end)
-        add("Storage","Review copies and storage budget",function()self:push("storage")end)
+        add("Downloads","Offline copies, storage and images",function()self:push("downloadSettings")end)
         if not h.transfer and not paused then
             add("Verify downloads","Check all saved copies locally",function()h:start(self,"verify")end)
             add("Export notes to Markdown","Local backup only (no uploads)",function()

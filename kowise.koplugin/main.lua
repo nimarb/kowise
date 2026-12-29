@@ -117,9 +117,8 @@ end
 function Kowise:settings()
     -- FileManager and ReaderUI replace one another within a KOReader session.
     if not settings then
-        local edge=math.min(Device.screen:getWidth(),Device.screen:getHeight())
         local starter=self.path and self.path.."/kowise.json"
-        settings=Settings.open(Storage:getFullDataDir().."/settings/kowise.json",edge,starter)
+        settings=Settings.open(Storage:getFullDataDir().."/settings/kowise.json",starter)
     end
     return settings
 end
@@ -147,9 +146,9 @@ function Kowise:setToken(value,browser)
     end)
 end
 
-local function protectedFile(path)
+local function protectedFile(path,rotate)
     if ffiUtil.realpath(path)~=path or lfs.attributes(path,"mode")~="file" then return true end
-    return require("docsettings"):hasSidecarFile(path)
+    return not rotate and require("docsettings"):hasSidecarFile(path)
 end
 function Kowise:connect()
     if self.catalog then return end
@@ -169,8 +168,9 @@ function Kowise:connect()
     end,{
         pdf=require("kowise/content").probePdf,
         provider=function(path)return require("document/documentregistry"):hasProvider(path)end,
-        protected=function(path)
-            return self.ui.document and self.ui.document.file==path or protectedFile(path)
+        protected=function(path,rotate)
+            if self.ui.document and self.ui.document.file==path then return true end
+            return Transfer.isOpen(path) or protectedFile(path,rotate)
         end,
     })
     self.catalog=c

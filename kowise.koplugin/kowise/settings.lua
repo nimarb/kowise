@@ -17,6 +17,11 @@ function Settings.validToken(s)
 end
 
 function Settings:apply(data)
+    if object(data.reading) then
+        for _,key in ipairs({"compact","large_text","continue_reading","swipe_left","swipe_right"}) do
+            data.reading[key]=nil
+        end
+    end
     self.data=data
     self.token=Settings.validToken(data.token) and data.token or nil
     self.library,self.downloads=copy(data.library),copy(data.downloads)
@@ -28,12 +33,12 @@ function Settings:apply(data)
     end
     for key,rule in pairs(Options.limits) do
         local group=self[rule.group]
-        if not Options.validLimit(key,group[key]) then group[key]=self.small and rule.small or rule.default end
-    end
-    for _,key in ipairs({"swipe_left","swipe_right"}) do
-        if not Options.swipes[self.reading[key]] then self.reading[key]="page" end
+        if not Options.validLimit(key,group[key]) then group[key]=rule.default end
     end
     local lib=self.library
+    for _,key in ipairs({"swipe_left","swipe_right"}) do
+        if not Options.swipes[lib[key]] then lib[key]="page" end
+    end
     if not Options.tabs[lib.layout] then lib.layout="triage" end
     local tabs=Settings.readTabs(lib.tabs)
     self.customTabs=tabs~=nil
@@ -57,8 +62,8 @@ local function read(path)
     return raw,raw~=nil and #raw<=limit
 end
 
-function Settings.open(path,edge,starter)
-    local self=setmetatable({path=path,small=edge and edge<=1080},Settings)
+function Settings.open(path,starter)
+    local self=setmetatable({path=path},Settings)
     local data={}
     if path then
         local raw,ok=read(path)
