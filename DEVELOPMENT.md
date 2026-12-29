@@ -1,6 +1,6 @@
 # Developing Kowise
 
-[User guide](README.md) · [Security](SECURITY.md) · [Releases](#releases)
+[User guide](README.md) | [Security](SECURITY.md) | [Releases](#releases)
 
 [main.lua](kowise.koplugin/main.lua) handles KOReader events and connects the active profile to the library. The [Lua modules](kowise.koplugin/kowise/) implement browsing, SQLite storage, transfers, article conversion and sync. The Kindle runs the Lua plugin inside KOReader. Development tools stay on your computer.
 

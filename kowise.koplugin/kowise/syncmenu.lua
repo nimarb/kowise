@@ -28,8 +28,8 @@ return function(Browser,row,scopes)
             self:setView({preset=preset,scope=scope,ready=ready,sort="saved"})
         end
         return "Downloads",{
-            row(counts.ready.." readable",math.ceil(counts.bytes/1048576).." MiB saved · "..space,function()list(nil,true)end),
-            row((counts.total-counts.ready).." still needed",scopes[scope].." · includes pins and queue",function()list("missing")end),
+            row(counts.ready.." readable",math.ceil(counts.bytes/1048576).." MiB saved, "..space,function()list(nil,true)end),
+            row((counts.total-counts.ready).." still needed",scopes[scope].." (includes pins and queue)",function()list("missing")end),
             row(counts.failed.." failed or missing","Tap an item to see why",function()list("failed")end),
             row(counts.partial.." with missing media","Text available offline",function()list("partial")end),
             row("Storage reserve","Keep at least 256 MiB free",function()
@@ -42,7 +42,9 @@ return function(Browser,row,scopes)
         local list,page,pages=self.catalog:reviewPage(self.sheet_page,self.capacity)
         for _,op in ipairs(list) do
             if op.field then
-                rows[#rows+1]=row(op.title,op.field.." · "..self.catalog:changeLabel(op).." · "..(op.reason or ""),function()
+                local status=op.field..": "..self.catalog:changeLabel(op)
+                if op.reason and op.reason~="" then status=status.." ("..op.reason..")" end
+                rows[#rows+1]=row(op.title,status,function()
                     self:push("review",op)
                 end)
             else
@@ -109,25 +111,25 @@ return function(Browser,row,scopes)
                 end)
             end)
         else
-            add("Sync now",c.config.sync.offline and "Stay offline is enabled" or "Last success · "..stamp(last and last.time),
+            add("Sync now",c.config.sync.offline and "Stay offline is enabled" or "Last success: "..stamp(last and last.time),
                 function()h:start(self,"sync")end)
         end
         local record=c:state("last_transfer") or {}
         if paused and record.message=="Storage budget reached" then
-            add("Review downloads","Storage budget reached · choose what to keep",function()self:push("cleanup",{})end)
+            add("Review downloads","Storage budget reached. Choose what to keep",function()self:push("cleanup",{})end)
         end
         if c.config.sync.offline then add("Stay offline","Open sync settings",function()self:push("syncSettings")end) end
-        add(counts.ready.." of "..counts.total.." ready",counts.queued.." queued · "..counts.failed.." failed · "..counts.partial.." text only",
+        add(counts.ready.." of "..counts.total.." ready",counts.queued.." queued, "..counts.failed.." failed, "..counts.partial.." text only",
             function()self:push("downloads")end)
         if not h.transfer and not paused then
-            add("Prepare for offline reading",(counts.total-counts.ready).." missing · "..scopes[scope],function()
+            add("Prepare for offline reading",(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
                 local n=Options.downloadLimit(c.config)
                 local message=("%d of %d missing. Download up to %d copies, including retries, then verify this selection? No uploads or refresh."):format(
                     counts.total-counts.ready,counts.total,math.min(counts.eligible+counts.retryable,n))
                 h:confirm(message,function()h:start(self,"prepare")end)
             end)
         end
-        add("Pending & review",("%d waiting · %d review · %d local only"):format(backlog.waiting,backlog.review,backlog.localOnly),
+        add("Pending & review",("%d waiting, %d for review, %d local only"):format(backlog.waiting,backlog.review,backlog.localOnly),
             function()self:push("activity")end)
         add("Sync diagnostics",record.message or "Last success, errors and retry",
             function()self:push("diagnostics")end)
@@ -135,7 +137,7 @@ return function(Browser,row,scopes)
         add("Storage","Review copies and storage budget",function()self:push("storage")end)
         if not h.transfer and not paused then
             add("Verify downloads","Check all saved copies locally",function()h:start(self,"verify")end)
-            add("Export notes to Markdown","Local backup · no uploads",function()
+            add("Export notes to Markdown","Local backup only (no uploads)",function()
                 h:confirm("Save document notes and local highlights as a plain-text Markdown file in the Kowise library folder?",
                     function()h:start(self,"export")end)
             end)
@@ -166,7 +168,7 @@ return function(Browser,row,scopes)
                 self:text("Last transfer",record and (stamp(record.time).."\n"..Operations.names[record.kind].."\n"..record.message) or "None")
             end),
             row("Rate limit",untilTime>os.time() and ("Wait "..(untilTime-os.time()).." s") or "Ready",function()self:rebuild()end),
-            row("Failed or missing",counts.failed.." · "..scopes[scope],function()
+            row("Failed or missing",scopes[scope]..": "..counts.failed,function()
                 self:setView({preset="failed",scope=scope,sort="saved"})
             end),
             row("Retry failed downloads","Queue eligible failures for next sync",function()

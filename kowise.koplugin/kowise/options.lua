@@ -17,11 +17,11 @@ Options.flags={
     compact={group="reading","Compact list","More titles, no covers"},
     large_text={group="reading","Larger text","Fewer items per page"},
     continue_reading={group="reading","Continue reading","Show the most recent unfinished article",default=true},
-    upload_edits={group="sync","Upload moves, tags and article notes","Includes seen status · on manual sync",
+    upload_edits={group="sync","Upload moves, tags and article notes","Manual sync includes seen status",
         "Send pending moves, seen status, tags and document notes on Sync? Check local drafts in Sync details first."},
     upload_highlights={group="sync","Upload highlights and notes to Readwise","Passages and their notes from Kowise copies",
         "Send captured passages and their notes on Sync?"},
-    reading_position={group="sync","Sync reading position","Both ways · Kowise articles and EPUBs",
+    reading_position={group="sync","Sync reading position","Both ways for Kowise articles and EPUBs",
         "Resume at the furthest position on sync or open? Reader uses an approximate percentage. PDFs stay local."},
     simplify_formatting={group="reading","Simplify article formatting","Uniform text size and color in new articles",default=true},
     external={group="downloads","Allow external downloads","Publishers for images and missing PDFs",
@@ -32,10 +32,10 @@ Options.flags={
 Options.swipes={page="Turn page",archive="Archive",later="Move to Later",download="Download"}
 Options.limits={
     preview_limit={group="library",title="Preview limit",prompt="Previews per batch for Library and Feed",default=100},
-    per_sync={group="downloads",title="Downloads per sync",prompt="New files per sync · 0 = all selected",default=10,small=5},
-    storage_mb={group="downloads",title="Download storage budget",min=0,max=1048576,default=0,hint="Copies and covers · 0 = unlimited"},
+    per_sync={group="downloads",title="Downloads per sync",prompt="New files per sync (0 = all selected)",default=10,small=5},
+    storage_mb={group="downloads",title="Download storage budget",min=0,max=1048576,default=0,hint="Copies and covers (0 = unlimited)"},
     article_mb={group="downloads",title="Max article file size",min=1,max=16,default=7.5,hint="HTML with embedded images"},
-    images_mb={group="downloads",title="Image budget per article",min=0,max=8,default=6,hint="Including cover · 0 skips images"},
+    images_mb={group="downloads",title="Image budget per article",min=0,max=8,default=6,hint="Includes cover (0 skips images)"},
     original_mb={group="downloads",title="Max PDF or EPUB size",min=1,max=128,default=32,hint="Per original file"},
 }
 function Options.validLimit(key,n)

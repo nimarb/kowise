@@ -20,8 +20,8 @@ end
 
 local function limitText(c)
     local cap=c.config.library.preview_limit
-    if cap==0 then return "Unlimited · full inventory" end
-    return cap.." per list · "..sourceText(c.config.source)
+    if cap==0 then return "Unlimited (full inventory)" end
+    return cap.." per list ("..sourceText(c.config.source)..")"
 end
 
 local function button(text,tap,width,bold,font)
@@ -227,7 +227,9 @@ function Browser:library()
         button(libraryStatus.pending.." pending",function()self:push("activity")end)}
     local resume=self.resumeDoc
     if resume then
-        m.resume={button("Continue reading · "..(pct(resume) or "").." · "..resume.title,
+        local progress=pct(resume)
+        local label=progress and "Continue reading ("..progress..")" or "Continue reading"
+        m.resume={button(label..": "..resume.title,
             function()self:open(resume.id)end,nil,true)}
     end
     local label=v.query or (v.tag and "#"..v.tag) or v.category or (v.ready and "Downloaded") or "Filter"
@@ -246,13 +248,13 @@ function Browser:library()
     for _,d in ipairs(page.rows) do
         local minutes=d.minutes and d.minutes.." min" or d.category or "Item"
         local source=d.site or d.author or d.category or ""
-        local meta=minutes.." · Saved "..Time.age(d.saved)
-        if source~="" then meta=meta.." · "..source end
+        local meta=minutes..", saved "..Time.age(d.saved)
+        if source~="" then meta=meta..", "..source end
         local status=State.label(d,self.host.transfer)
-        if d.pending>0 then status=status.." · "..(d.waiting>0 and "pending" or "local") end
+        if d.pending>0 then status=status..", "..(d.waiting>0 and "pending" or "local") end
         if d.pinned==1 then status="★ "..status end
         local tags=#d.tags>0 and "   #"..table.concat(d.tags,"  #") or ""
-        m.rows[#m.rows+1]={article=true,id=d.id,title=d.title,sub=self.compact and status.." · "..meta or meta,
+        m.rows[#m.rows+1]={article=true,id=d.id,title=d.title,sub=self.compact and status..", "..meta or meta,
             tags=status..tags,percent=pct(d),cover=d.cover,
             tap=function()self:tapArticle(d)end,more=function()self:push("detail",d.id)end}
         if self.picks then
@@ -318,7 +320,7 @@ function Browser:detail(id)
     local entries={}
     local function add(title,sub,tap) entries[#entries+1]=row(title,sub,tap) end
     local function addEdits(destinations)
-        local hint=self.catalog.config.sync.upload_edits and "Send on next sync" or "Local only · uploads off"
+        local hint=self.catalog.config.sync.upload_edits and "Send on next sync" or "Local only (uploads off)"
         for _,loc in ipairs(destinations) do
             if loc~=d.location then
                 add(loc=="archive" and "Archive article" or "Move to "..locations[loc],
@@ -334,8 +336,8 @@ function Browser:detail(id)
         end)
     end
     if d.location=="feed" then addEdits({"new","later","archive"}) end
-    local status=(locations[d.location] or "Unknown").." · "..State.label(d,self.host.transfer)..
-        " · "..(d.reason or "Saved "..Time.age(d.saved))
+    local status=(locations[d.location] or "Unknown")..": "..State.label(d,self.host.transfer)..
+        ", "..(d.reason or "Saved "..Time.age(d.saved))
     if State.canOpen(d) then
         add(d.state=="ready" and "Read article" or "Try opening again",status,function()self:open(id)end)
     elseif State.canQueue(d) then
@@ -351,7 +353,7 @@ function Browser:detail(id)
     if d.state=="ready" then
         add("Remove download","Check if this local copy can be removed",function()Actions.confirmRemoval(self,{d})end)
     end
-    add("Edit tags",#d.tags>0 and table.concat(d.tags," · ") or "No tags",function()self:push("tags",id)end)
+    add("Edit tags",#d.tags>0 and table.concat(d.tags,", ") or "No tags",function()self:push("tags",id)end)
     add("Notebook","Highlights and notes",function()self:push("notebook",id)end)
     add("Document note",d.notes or "Write a note",function()self:note(d)end)
     add(d.pinned==1 and "Unpin" or "Pin offline","Keep in download selection",
@@ -450,10 +452,10 @@ end
 function Browser:info(d)
     local date=function(t) return t and os.date("%Y-%m-%d %H:%M",math.floor(t)) or "Unknown" end
     self:text("Details",table.concat({d.title,d.author or "",d.site or "",
-        "\n"..(d.category or "Item").."   ·   "..(d.verified==1 and "Opened successfully" or d.state=="ready" and "Downloaded · not opened yet" or State.label(d,self.host.transfer)).."   ·   "..(pct(d) or "Unstarted"),
+        "\n"..(d.category or "Item")..", "..(d.verified==1 and "Opened successfully" or d.state=="ready" and "Downloaded but unopened" or State.label(d,self.host.transfer))..", "..(pct(d) or "Unstarted"),
         "Saved "..date(d.saved),"Moved "..date(d.moved),"Published "..(d.remote.published_date or "Unknown"),
         "Opened "..date(d.last_read),d.minutes and d.minutes.." min" or "",
-        table.concat(d.tags," · "),"\n"..(d.remote.summary or "No summary"),
+        table.concat(d.tags,", "),"\n"..(d.remote.summary or "No summary"),
         d.notes and "\n"..d.notes or "",d.reason or ""},"\n"))
 end
 
@@ -481,7 +483,7 @@ function Browser:views()
     end
     rows[#rows+1]=row("Inbox","All Inbox items",function()self:setView({location="new"})end)
     rows[#rows+1]=row("Feed",self.catalog.config.library.preview_limit>0 and not Sources.selected(self.catalog.config.source).feed
-        and "Not loaded yet · open to load it" or "Separate from Library",function()self:setView({location="feed",sort="saved"})end)
+        and "Open to load Feed for the first time" or "Separate from Library",function()self:setView({location="feed",sort="saved"})end)
     rows[#rows+1]=row("Shortlist location","For Reader’s alternate layout",function()self:setView({location="shortlist"})end)
     rows[#rows+1]=row("Settings","Sync preferences and display",function()self:push("settings")end)
     return "Views",rows
@@ -570,7 +572,7 @@ function Browser:tags(target)
     if d then for _,name in ipairs(d.tags) do selected[name]=true end end
     local query=self.tagQuery
     local searching=self[1] or query
-    tools[1]=button(query and not self[1] and "Search · "..query or "Search tags",function()
+    tools[1]=button(query and not self[1] and "Search: "..query or "Search tags",function()
         if self[1] then self:onCloseDialog() else self:openTagSearch() end
     end,(searching or picker and picker.clear) and .49 or .62,true)
     if searching then tools[2]=button("Clear",function()self:clearTagSearch()end,.22)
@@ -629,7 +631,9 @@ function Browser:notebook(id)
     local rows={}
     local list,page,pages=self.catalog:entries(id,self.sheet_page,self.capacity)
     for _,n in ipairs(list) do
-        rows[#rows+1]=row(n.passage or "Reader highlight",n.status.."  ·  "..(n.note or ""),function()
+        local status=n.status
+        if n.note and n.note~="" then status=status..": "..n.note end
+        rows[#rows+1]=row(n.passage or "Reader highlight",status,function()
             self:push("passage",n)
         end)
     end
@@ -642,7 +646,7 @@ function Browser:passage(n)
         rows[#rows+1]=row("Go to highlight","Check the local annotation and jump",function()self:open(d.id,n)end)
     end
     rows[#rows+1]=row("Read highlight",n.passage or "Text not supplied",function()
-        self:text("Notebook · "..n.status,(n.passage or "Text not supplied").."\n\n"..(n.note or ""))
+        self:text("Notebook: "..n.status,(n.passage or "Text not supplied").."\n\n"..(n.note or ""))
     end)
     if n.status=="review" then
         rows[#rows+1]=row("Keep local","Stop trying to send this highlight",function()
@@ -652,7 +656,7 @@ function Browser:passage(n)
             end)
         end)
     end
-    return "Notebook · "..n.status,rows
+    return "Notebook: "..n.status,rows
 end
 
 function Browser:saveView()
@@ -678,7 +682,7 @@ function Browser:savedViews()
     table.sort(names)
     for _,name in ipairs(names) do
         local v=Settings.view(all[name])
-        rows[#rows+1]=row(name,(locations[v.location] or "All").." · "..(sorts[v.sort] or "Moved").." · Hold to forget",
+        rows[#rows+1]=row(name,(locations[v.location] or "All")..", "..(sorts[v.sort] or "Moved")..". Hold to forget",
             function()self.view=v self:home()end,
             function()
                 self.host:confirm("Forget this view? Articles stay on the device.",function()

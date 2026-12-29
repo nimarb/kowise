@@ -96,8 +96,8 @@ function Sync:pullSection(options,section)
         local response=self.request({op="list",cursor=stream.cursor,after=scan.after,location=stream.location,
             page_size=math.min(100,quota+(stream.skip or 0)),
             completed=scan.count,total=cap,
-            label=cap>0 and ("Loading "..section.." · "..scan.count.." / "..cap)
-                or ("Updating library · "..scan.count.." received")})
+            label=cap>0 and ("Loading "..section..": "..scan.count.." / "..cap)
+                or ("Updating library: "..scan.count.." received")})
         if not validPage(response) then
             if stream.cursor and (response.code==400 or response.code==410) then
                 c:discardScan(section)
@@ -299,7 +299,7 @@ function Sync:download(options,result)
         local state=self.c:state(key) or {seen={}}
         repeat
             local response=self.request({op="batch",location=location,cursor=state.cursor,
-                label="Preparing "..(location=="new" and "Inbox" or location).." · "..result.ready.." ready"})
+                label="Preparing "..(location=="new" and "Inbox" or location)..": "..result.ready.." ready"})
             if not validPage(response) then
                 if response.oversize or response.code==400 or response.code==410 then
                     self.c:saveState(key,nil)
@@ -354,7 +354,7 @@ function Sync:download(options,result)
         else
             local response=self.request({op="body",id=job.id,
                 completed=prior+result.ready+result.failed,total=budget,
-                label="Downloading · "..result.ready.." ready"})
+                label="Downloading: "..result.ready.." ready"})
             if not validPage(response) and not response.oversize then return response.reason or "Download interrupted" end
             local raw=not response.oversize and response.data.results[1]
             if not raw or raw.id~=job.id then

@@ -50,7 +50,7 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
     assert(coroutine.resume(co,true)) -- conversion worker
     assert(f:readable("t1"))
     display.paint(nextHost.browser)
-    display.find("Downloading · 2 of 2")
+    display.find("Downloading 2 of 2")
     display.tap(nextHost.browser,"Pause")
     eq(coroutine.status(co),"dead")
     eq(nextHost.transfer,nil)
@@ -202,7 +202,7 @@ test("reader progress fits spare margins and falls back to a thin edge in tight 
         display.items={}
         margin=90
         bar:paintTo(bb,0,0)
-        local text=display.find("Kowise · Downloading")
+        local text=display.find("Kowise: Downloading")
         assert(text.y>=display.h-margin and text.y+text.h<=display.h-35)
         margin=0
         display.items={}

@@ -74,7 +74,7 @@ function Operations.execute(job,active,options,token)
         return data
     end
     local function process(text,fn)
-        if kind=="index" then text="Indexing · "..completed.." of "..total end
+        if kind=="index" then text="Indexing "..completed.." of "..total end
         return task(text,function()
             return fn(require("kowise/transport").fetch)
         end,"render")
@@ -94,7 +94,7 @@ function Operations.execute(job,active,options,token)
         return {message=("Indexed %d of %d articles"):format(counts.done,counts.total)}
     elseif kind=="export" then
         return require("kowise/export").write(c,files.root,function(n)
-            job:report({op="export",label="Exporting · "..n.." articles"})
+            job:report({op="export",label="Exporting "..n.." articles"})
             return Runner.yield(job,active)
         end)
     end
@@ -111,7 +111,7 @@ function Operations.execute(job,active,options,token)
         if normal[kind] then
             local err=sync:refreshTags(plan)
             if err=="Paused" then result.error=err
-            elseif err then result.message="Tag list incomplete · "..err end
+            elseif err then result.message="Tag list incomplete: "..err end
         end
     end
     if kind=="verify" or kind=="prepare" then
@@ -121,16 +121,16 @@ function Operations.execute(job,active,options,token)
         total=scope and files:counts(scope).ready or files:storage().copies
         local failed,err,checked=files:verify(plan,function(rows,n)
             completed=n
-            return task("Verifying downloads · "..n.." checked",function()
+            return task("Verifying downloads: "..n.." checked",function()
                 return require("kowise/files").checkBatch(rows,files.checks)
             end)
         end,scope)
         result.error=err
         if scope then
             local stats=files:counts(scope)
-            result.message=("%d of %d ready · %d still needed · %d checked"):format(
+            result.message=("%d of %d ready, %d still needed, %d checked"):format(
                 stats.ready,stats.total,stats.total-stats.ready,checked or 0)
-        else result.message=("%d checked · %d need attention"):format(checked or 0,failed) end
+        else result.message=("%d checked, %d need attention"):format(checked or 0,failed) end
     end
     return result
 end

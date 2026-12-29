@@ -81,7 +81,7 @@ function Kowise:menuItems()
         }
     end
     if self.transfer then
-        items[#items+1]={text="Pause · "..self.transfer.text,callback=function()self:pauseTransfer()end}
+        items[#items+1]={text="Pause: "..self.transfer.text,callback=function()self:pauseTransfer()end}
     elseif self.catalog and self.catalog:state("paused_job") then
         items[#items+1]={text="Resume transfer",callback=function()self:resumeTransfer()end}
     end
