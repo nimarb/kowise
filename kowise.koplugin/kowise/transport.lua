@@ -34,7 +34,7 @@ function Transport.public(ip)
         and not (a==203 and b==0 and c==113)
 end
 function Transport.prepare(q,token)
-    local r={method="GET",headers={["User-Agent"]="Kowise/1.0.0",["Accept-Encoding"]="identity"}}
+    local r={method="GET",headers={["User-Agent"]="Kowise/1.1.0",["Accept-Encoding"]="identity"}}
     if q.op=="image" or q.op=="raw" then
         if type(q.url)~="string" or #q.url>16384 or q.url:find("[%c%s\\#]") then return end
         local host,uri=q.url:match("^https://([%w%.%-]+)(/.*)$")
