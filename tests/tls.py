@@ -78,6 +78,11 @@ if case=="library" or case=="limited" then
     assert(c:detail(doc.id).progress==0.625)
     result=Sync.new(c,Runner.new(c,request)):run({plan={phase="preview"},progress=true})
     assert(not result.error and c:detail(doc.id).fraction==0.8,"Reader advance missing")
+    assert(c:detail(doc.id).seen)
+    c:edit(doc.id,"seen",false)
+    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},send=true})
+    assert(result.sent==1 and c:status().edits==0,result.error or "Unconfirmed unseen status")
+    assert(c:detail(doc.id).remote.seen==false and c:detail(doc.id).fraction==0.8)
     assert(Files.new(c,".",function()return 1000000000 end):readable(doc.id)==path)
     c:close()
     return
@@ -169,14 +174,16 @@ commonName = supplied
                         body = b"%PDF-1.6\n\x00\x01\n%%EOF" if case == "raw" else b""
                         if case in ("library", "limited"):
                             assert b"authorization: token dummy-test-token" in captured[-1]
+                            opened = "2026-12-01T12:00:00Z" if i < 11 else None
                             doc = dict(id="fixture", title="Flight", category="article", notes=None, parent_id=None,
                                        tags={"tag": {"name": "flight"}}, saved_at="2026-12-01T10:12:34Z",
+                                       first_opened_at=opened, last_opened_at=opened,
                                        location="archive" if i >= 4 else "new",
-                                       reading_progress=0.8 if i == 8 else 0.625 if i == 7 else 0.25)
-                            if i in (3, 6):
+                                       reading_progress=0.8 if i >= 8 else 0.625 if i == 7 else 0.25)
+                            patches = {3: {"location": "archive"}, 6: {"reading_progress": 0.625}, 10: {"seen": False}}
+                            if i in patches:
                                 assert captured[-1].startswith(b"patch /api/v3/update/fixture/ ")
-                                expected_patch = {"location": "archive"} if i == 3 else {"reading_progress": 0.625}
-                                assert json.loads(payload) == expected_patch
+                                assert json.loads(payload) == patches[i]
                                 body = b'{"id":"fixture"}'
                             else:
                                 assert captured[-1].startswith(b"get /api/v3/list/?")
@@ -201,7 +208,7 @@ commonName = supplied
 
         def serve():
             try:
-                for i in range(9 if case in ("library", "limited") else 1):
+                for i in range(12 if case in ("library", "limited") else 1):
                     exchange(i)
             except Exception as error:
                 failures.append(error)
@@ -218,7 +225,7 @@ commonName = supplied
         if expected == 0 and case != "oversized-chunk":
             assert not captured, "A rejected peer received HTTP data"
         elif case in ("library", "limited"):
-            assert len(captured) == 9
+            assert len(captured) == 12
         elif case == "raw":
             assert len(captured) == 1 and b"authorization:" not in captured[0]
             assert b"get /pdf?x=1%2f2&token=example " in captured[0]

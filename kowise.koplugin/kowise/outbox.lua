@@ -10,6 +10,7 @@ return function(Catalog,str,tagNames)
     -- committed once and has one Undo. Never undo only part of a conflicted group.
     local function put(self,d,field,value,pending)
         local base=pending and pending.base or json.encode(d.remote[field])
+        if field=="seen" and not pending then base=json.encode(d.seen) end
         local wanted=json.encode(value)
         if wanted==base then
             self.db:query("DELETE FROM changes WHERE id=? AND field=?",d.id,field)
@@ -23,6 +24,7 @@ return function(Catalog,str,tagNames)
 
     function Catalog:edit(id,field,value,original)
         assert((field=="location" and destinations[value]) or (field=="notes" and type(value)=="string")
+            or (field=="seen" and type(value)=="boolean")
             or (field=="tags" and type(value)=="table"),"unsupported change")
         return self.db:transaction(function()
             local d=assert(self:detail(id))
