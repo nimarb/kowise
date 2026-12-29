@@ -144,7 +144,7 @@ function Browser:key(v)
 end
 function Browser:move(d,location)
     if not self.catalog:edit(d.id,"location",location,d) then
-        self.host:notice("A move is being sent or needs review. Open Sync details → Pending & review.")
+        self.host:notice("A move is being sent or needs review. Open Sync details → Unsynced Changes.")
         return
     end
     self:rebuild()
@@ -289,7 +289,7 @@ function Browser:library()
 end
 
 function Browser:canDownloadNow()
-    return self.host:hasToken() and not self.host.transfer and not self.catalog.config.sync.offline
+    return self.host:hasToken() and not self.host.transfer and not self.catalog.config.sync.airplane_mode
         and not self.catalog:state("paused_job")
 end
 
@@ -322,7 +322,7 @@ function Browser:detail(id)
     local entries={}
     local function add(title,sub,tap) entries[#entries+1]=row(title,sub,tap) end
     local function addEdits(destinations)
-        local hint=self.catalog.config.sync.upload_edits and "Send on next sync" or "Local only (uploads off)"
+        local hint=self.catalog.config.sync.local_changes and "Send on next sync" or "Local only (uploads off)"
         for _,loc in ipairs(destinations) do
             if loc~=d.location then
                 add(loc=="archive" and "Archive article" or "Move to "..locations[loc],
@@ -331,7 +331,7 @@ function Browser:detail(id)
         end
         add(d.seen and "Mark as unseen" or "Mark as seen",hint,function()
             if not self.catalog:edit(d.id,"seen",not d.seen,d) then
-                self.host:notice("Seen status is being sent or needs review. Open Sync details → Pending & review.")
+                self.host:notice("Seen status is being sent or needs review. Open Sync details → Unsynced Changes.")
                 return
             end
             self:rebuild()
@@ -409,6 +409,20 @@ function Browser:buildModel()
             if self.tagQuery then m.emptyTap=function()self:clearTagSearch()end end
         end
     end
+    local undo
+    if self.mode~="library" and self.mode~="tags" and not self.picks and self.catalog:state("undo") then
+        undo=button("Undo",function()
+            if not self.catalog:undo() then self.host:notice("No change to undo") end
+            self:rebuild()
+        end,.25,true)
+    end
+    if m.pages==1 and not m.more then
+        if undo and not m.header[3] then
+            undo.width=.19
+            m.header[3]=undo
+        end
+        return m
+    end
     local previous=button("‹",function()self:onPrevPage()end,.125,true,28)
     local following=rightButton("›",function()self:onNextPage()end,true,28)
     local text="Page "..m.page.." / "..m.pages..(m.more and "+" or "")
@@ -418,14 +432,7 @@ function Browser:buildModel()
         m.footer={previous,button(text,jump,.75,nil,15),following}
         return m
     end
-    local undo=button(nil,nil,.25)
-    if self.mode~="tags" and not self.picks and self.catalog:state("undo") then
-        undo=button("Undo",function()
-            if not self.catalog:undo() then self.host:notice("No change to undo") end
-            self:rebuild()
-        end,.25,true)
-    end
-    m.footer={previous,button(nil,nil,.25),button(text,jump,.25),undo,following}
+    m.footer={previous,button(nil,nil,.25),button(text,jump,.25),undo or button(nil,nil,.25),following}
     return m
 end
 function Browser:input(title,initial,callback,kind)
@@ -624,7 +631,7 @@ function Browser:note(d)
     self:input("Document note",d.notes,function(value)
         local function save()
             if not self.catalog:edit(d.id,"notes",value,d) then
-                self.host:notice("A note changed while editing or is being sent. Check Pending & review.")
+                self.host:notice("A note changed while editing or is being sent. Check Unsynced Changes.")
             end
             self:rebuild()
         end

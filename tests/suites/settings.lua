@@ -27,7 +27,11 @@ test("first use moves the prefilled plugin config once and reinstalls keep the s
         plugin.path=root
         return plugin:settings()
     end
-    write(template:gsub("YOUR_READWISE_ACCESS_TOKEN","from-pc"),starter)
+    local packaged=require("rapidjson").decode(template)
+    eq(packaged.token,"YOUR_READWISE_ACCESS_TOKEN")
+    for key in pairs(packaged) do eq(key,"token") end
+    local example=read("kowise.json.example")
+    write("\239\187\191"..example:gsub("YOUR_READWISE_ACCESS_TOKEN","from-pc"),starter)
     local cfg=boot()
     eq(cfg.token,"from-pc")
     eq(io.open(starter,"rb"),nil)
@@ -46,19 +50,6 @@ test("first use moves the prefilled plugin config once and reinstalls keep the s
     assert(os.remove(starter))
 end)
 
-test("the unchanged starter leaves sign-in optional and accepts a token later",function()
-    local starter=path..".default"
-    local saved=path..".installed"
-    write(template,starter)
-    local cfg=Settings.open(saved,starter)
-    assert(not cfg.invalid and not cfg.token)
-    eq(cfg.library.preview_limit,100)
-    eq(cfg.data.token,"YOUR_READWISE_ACCESS_TOKEN")
-    for key in pairs(cfg.data) do eq(key,"token") end
-    cfg:setToken("entered-on-device")
-    eq(Settings.open(saved,starter).token,"entered-on-device")
-end)
-
 test("a broken starter stays editable and a failed move never uses an unsaved token",function()
     local starter=path..".starter"
     local saved=path..".new"
@@ -73,30 +64,11 @@ test("a broken starter stays editable and a failed move never uses an unsaved to
     eq(read(starter),'{"token":"from-pc"}')
 end)
 
-test("the example and a prefilled starter keep download defaults after a UI edit",function()
-    local prefilled="\239\187\191"..template:gsub("YOUR_READWISE_ACCESS_TOKEN","test-only")
-    for _,raw in ipairs({read("kowise.json.example"),prefilled}) do
-        write(raw)
-        local cfg=Settings.open(path)
-        assert(not cfg.invalid)
-        eq(cfg.token,raw==prefilled and "test-only" or nil)
-        eq(cfg.source,"new,later,archive,shortlist,feed")
-        eq(cfg.library.preview_limit,100)
-        eq(cfg.downloads.recent_count,50)
-        cfg:set("downloads","images_mb",0)
-        cfg=Settings.open(path)
-        eq(cfg.library.preview_limit,100)
-        eq(cfg.downloads.archived_count,5)
-        eq(cfg.downloads.images_mb,0)
-        assert(not cfg.sync.upload_edits and not cfg.sync.upload_highlights and not cfg.sync.reading_position)
-    end
-end)
-
 test("only explicit choices travel with JSON, and switching tokens resets uploads",function()
     write([[{"token":"pc-test","library":{"locations":["later","archive"],"layout":"classic",
         "index_article_text":true,"sort_orders":{"later":{"sort":"saved","reverse":true}}},
         "downloads":{"external":false,"article_mb":8.5,"selection":"manual"},
-        "sync":{"offline":true,"upload_edits":true,"upload_highlights":true,"reading_position":true}}]])
+        "sync":{"airplane_mode":true,"local_changes":true,"reading_position":true}}]])
     local cfg=Settings.open(path)
     local c=Catalog.open(":memory:",false,cfg)
     eq(cfg.source,"later,archive")
@@ -120,33 +92,32 @@ test("only explicit choices travel with JSON, and switching tokens resets upload
     local view=cfg.library.saved_views.Weekend
     assert(view.location=="inbox" and view.tag=="news" and not view.page and not view.size)
     eq(cfg.library.preview_limit,21)
-    eq(cfg.downloads.archived_count,5)
     eq(cfg.library.sort_orders.later.sort,"title")
     cfg:setToken("pc-test")
-    assert(cfg.sync.upload_edits and cfg.sync.upload_highlights and cfg.sync.reading_position)
+    assert(cfg.sync.local_changes and cfg.sync.reading_position)
     cfg:setToken("another-test")
     cfg=Settings.open(path)
     eq(cfg.token,"another-test")
-    assert(not cfg.sync.upload_edits and not cfg.sync.upload_highlights and not cfg.sync.reading_position)
-    assert(cfg.sync.offline and not cfg.downloads.external)
+    assert(not cfg.sync.local_changes and not cfg.sync.reading_position)
+    assert(cfg.sync.airplane_mode and not cfg.downloads.external)
 end)
 
 test("invalid files stay untouched and invalid limits and upload flags fall back safely",function()
     for _,raw in ipairs({"","[]","null","return {token='test'}",'{"token":',
-            '{"sync":{"upload_edits":true}}\0garbage','{"sync":{"upload_edits":true "offline":false}}'}) do
+            '{"sync":{"local_changes":true}}\0garbage','{"sync":{"local_changes":true "airplane_mode":false}}'}) do
         write(raw)
         local cfg=Settings.open(path)
-        assert(cfg.invalid and not cfg.token and not cfg.sync.upload_edits)
+        assert(cfg.invalid and not cfg.token and not cfg.sync.local_changes)
         assert(not pcall(cfg.set,cfg,"library","compact",true))
         eq(read(),raw)
     end
     write([[{"library":{"preview_limit":-1,"locations":["unknown"]},"downloads":{"article_mb":999},
-        "sync":{"upload_edits":"true","upload_highlights":1,"reading_position":null}}]])
+        "sync":{"local_changes":"true","reading_position":null}}]])
     local cfg=Settings.open(path)
     eq(cfg.library.preview_limit,100)
     eq(cfg.source,"new")
     eq(cfg.downloads.article_mb,15)
-    assert(not cfg.sync.upload_edits and not cfg.sync.upload_highlights and not cfg.sync.reading_position)
+    assert(not cfg.sync.local_changes and not cfg.sync.reading_position)
 end)
 
 test("a failed save or a newer PC edit preserves the original settings",function()
@@ -168,10 +139,10 @@ test("a failed save or a newer PC edit preserves the original settings",function
 end)
 
 test("oversized settings fail closed and saves leave unrelated temporary files alone",function()
-    local raw='{"token":"test","sync":{"upload_edits":true}}'..string.rep(" ",1024*1024)
+    local raw='{"token":"test","sync":{"local_changes":true}}'..string.rep(" ",1024*1024)
     write(raw)
     local cfg=Settings.open(path)
-    assert(cfg.invalid and not cfg.token and not cfg.sync.upload_edits)
+    assert(cfg.invalid and not cfg.token and not cfg.sync.local_changes)
     assert(not pcall(cfg.setToken,cfg,"other"))
     eq(read(),raw)
     write("{}",path)

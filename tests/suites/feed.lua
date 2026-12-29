@@ -8,7 +8,7 @@ local function feed(id,overrides)
     return d
 end
 
-test("Feed and all locations are selected by default and respect saved locations",function()
+test("source selection distinguishes Feed from the unfiltered library",function()
     local Sources=require("kowise/sources")
     eq(Sources.fromList({"inbox","later","archive","shortlist"}),nil)
     eq(Sources.selected().feed,nil)
@@ -16,7 +16,6 @@ test("Feed and all locations are selected by default and respect saved locations
     eq(Sources.fromList({"feed","inbox"}),"new,feed")
     eq(Sources.fromList({"inbox","later","archive","shortlist","feed"}),"new,later,archive,shortlist,feed")
     eq(table.concat(Sources.list(Sources.selected("new,feed")),","),"inbox,feed")
-    eq(catalog().config.source,"new,later,archive,shortlist,feed")
 end)
 
 test("Read mode keeps Feed downloads within the preview and recent article limits",function()
@@ -87,7 +86,7 @@ test("Library and Feed each get the full limit and turn pages independently",fun
     display.tap(w,"Inbox")
     nextBatch()
     eq(c:batchState("library").number,2)
-    c.config:set("sync","offline",true)
+    c.config:set("sync","airplane_mode",true)
     display.tap(w,"Feed")
     display.tap(w,"‹")
     eq(w.model.page,w.model.pages)
@@ -189,7 +188,7 @@ test("Triage opens actions even for a saved copy and Undo restores moved article
         display.tap(w,action[1])
         eq(w.mode,"detail")
         eq(c:page({location=action[2]}).rows[1].id,article.id)
-        eq(c:status().localOnly,1)
+        eq(c:status().waiting,1)
         display.tap(w,"Undo")
         display.tap(w,"‹ Back")
         eq(w.model.rows[1].id,article.id)
@@ -246,7 +245,7 @@ test("Seen toggles in Feed and Inbox survive restart, refresh and Undo independe
     eq(c:detail(article.id).seen,true)
     eq(c:detail(article.id).last_read,nil)
     eq(c:detail(article.id).fraction,0.4)
-    eq(c:status().localOnly,1)
+    eq(c:status().waiting,1)
     c:close()
     c=catalog(path)
     c:ingest({article})

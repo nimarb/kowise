@@ -71,18 +71,20 @@ function Panel:rebuild()
     local library=self.mode=="library"
     local font=self.large and 1.18 or 1
     self.factor=font
-    self.head,self.tabs,self.tools,self.foot=scale(59),scale(48),scale(46),scale(50)
+    self.head,self.tabs,self.tools=scale(59),scale(48),scale(46)
     self.resumeDoc=library and self:resumeCandidate()
     if library and self.picks then self.tools=0 end
     self.resumeH=self.resumeDoc and scale(48) or 0
     self.start=self.head+(library and self.tabs+self.tools+self.resumeH or self.mode=="tags" and self.tabs or 0)
     if field then self.start=self.start+field:getSize().h+scale(12) end
     self.transferH=(self.host.transfer or self.host.transferResult) and scale(41) or 0
-    local usable=self.contentH-self.start-self.foot-self.transferH
+    local usable=self.contentH-self.start-self.transferH
+    local footer=scale(50)
     local height=library and (self.compact and 78 or 98) or 69
-    self.capacity=math.max(1,floor(usable/scale(height*font)))
-    self.rowh=floor(usable/self.capacity)
+    self.capacity=math.max(1,floor((usable-footer)/scale(height*font)))
     self.model=self:buildModel()
+    self.foot=self.model.footer and footer or 0
+    self.rowh=floor((usable-self.foot)/self.capacity)
     if self.shown then UIManager:setDirty(self,"ui") end
 end
 
@@ -338,7 +340,7 @@ function Panel:paintTo(bb,x,y)
             hit(x+w-side,top,side,rh,r.more,r.more)
             hit(x,top,w-side,rh,r.tap,r.more)
         else hit(x,top,w,rh,r.tap,r.hold) end
-        -- A full page already ends at the footer or transfer bar.
+        -- A full page ends at the screen edge or the next bar.
         if i<self.capacity then line(top+rh) end
     end
     local state=self.host.transfer or self.host.transferResult
@@ -357,8 +359,10 @@ function Panel:paintTo(bb,x,y)
             if self.mode~="sync" then self:push("sync") end
         end)
     end
-    line(y+h-self.foot,true)
-    bar(m.footer,y+h-self.foot,self.foot,16)
+    if m.footer then
+        line(y+h-self.foot,true)
+        bar(m.footer,y+h-self.foot,self.foot,16)
+    end
 end
 
 return Panel

@@ -17,19 +17,7 @@ return function(Browser,row,scopes)
         add("manual","Only queued and pinned items")
         return "Download selection",rows
     end
-    function Browser:downloads()
-        local scope=self.catalog.config.downloads.selection
-        local counts=self.files:counts(scope)
-        local function list(preset,ready)
-            self:setView({preset=preset,scope=scope,ready=ready,sort="saved"})
-        end
-        return "Download status",{
-            row(counts.ready.." readable",math.ceil(counts.bytes/1048576).." MiB saved",function()list(nil,true)end),
-            row((counts.total-counts.ready).." still needed",scopes[scope].." (includes pins and queue)",function()list("missing")end),
-            row(counts.failed.." failed or missing","Tap an item to see why",function()list("failed")end),
-            row(counts.partial.." with missing media","Text available offline",function()list("partial")end),
-        }
-    end
+    local changesTitle="Unsynced Changes"
     function Browser:activity()
         local rows={}
         local list,page,pages=self.catalog:reviewPage(self.sheet_page,self.capacity)
@@ -44,7 +32,7 @@ return function(Browser,row,scopes)
                 rows[#rows+1]=row(op.passage or "Highlight",self.catalog:changeLabel(op),function()self:push("passage",op)end)
             end
         end
-        return "Changes",rows,page,pages
+        return changesTitle,rows,page,pages
     end
     function Browser:review(op)
         local rows={row("Compare "..op.field,op.reason or op.state,function()
@@ -81,14 +69,13 @@ return function(Browser,row,scopes)
     function Browser:quickSync()
         if self.host.transfer then self:push("sync")
         elseif self.catalog:state("paused_job") then self.host:resumeTransfer()
-        elseif self.catalog.config.sync.offline then self:push("sync")
+        elseif self.catalog.config.sync.airplane_mode then self:push("sync")
         else self.host:start(self,"sync") end
     end
 
     function Browser:sync()
         local c,h=self.catalog,self.host
-        local scope=c.config.downloads.selection
-        local counts,backlog=self.files:counts(scope),c:status()
+        local backlog=c:status()
         local last,paused=c:state("last_success"),not h.transfer and c:state("paused_job")
         local rows={}
         local function add(title,hint,tap)rows[#rows+1]=row(title,hint,tap)end
@@ -104,26 +91,24 @@ return function(Browser,row,scopes)
                 end)
             end)
         else
-            add("Sync now",c.config.sync.offline and "Stay offline is enabled" or "Last success: "..stamp(last and last.time),
+            add("Sync now",c.config.sync.airplane_mode and "Airplane mode is enabled" or "Last success: "..stamp(last and last.time),
                 function()h:start(self,"sync")end)
         end
         local record=c:state("last_transfer") or {}
-        if c.config.sync.offline then add("Stay offline","Open sync settings",function()self:push("syncSettings")end) end
-        add(counts.ready.." of "..counts.total.." ready",counts.queued.." queued, "..counts.failed.." failed, "..counts.partial.." text only",
-            function()self:push("downloads")end)
+        if c.config.sync.airplane_mode then add("Airplane mode","Open sync settings",function()self:push("syncSettings")end) end
         if not h.transfer and not paused then
-            add("Prepare for offline reading",(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
+            local scope=c.config.downloads.selection
+            local counts=self.files:counts(scope)
+            add(Operations.names.prepare,(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
                 local message=("%d of %d missing. Download up to %d copies, including retries, then verify this selection? No uploads or refresh."):format(
                     counts.total-counts.ready,counts.total,counts.eligible+counts.retryable)
                 h:confirm(message,function()h:start(self,"prepare")end)
             end)
         end
-        add("Pending & review",("%d waiting, %d for review, %d local only"):format(backlog.waiting,backlog.review,backlog.localOnly),
+        add(changesTitle,("%d waiting, %d for review, %d local only"):format(backlog.waiting,backlog.review,backlog.localOnly),
             function()self:push("activity")end)
         add("Sync diagnostics",record.message or "Last success, errors and retry",
             function()self:push("diagnostics")end)
-        add("Settings","Account, library, downloads and sync",function()self:push("settings")end)
-        add("Downloads","Offline copies, storage and images",function()self:push("downloadSettings")end)
         if not h.transfer and not paused then
             add("Verify downloads","Check all saved copies locally",function()h:start(self,"verify")end)
             add("Export notes to Markdown","Local backup only (no uploads)",function()

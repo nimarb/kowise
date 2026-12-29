@@ -6,7 +6,7 @@ local Position=require("kowise/position")
 local Sources=require("kowise/sources")
 local Operations={}
 Operations.names={sync="Sync",refresh="Recheck library",load_next="Load next batch",source="Load previews",
-    download="Download",prepare="Prepare for offline reading",verify="Verify downloads",
+    download="Download",prepare="Resume article download",verify="Verify downloads",
     index="Index article text",export="Export notes"}
 local localOnly={verify=true,index=true,export=true}
 local preview={load_next=true,source=true}
@@ -21,7 +21,7 @@ function Operations.new(c,kind,ids,view)
         plan.section=Sources.section(view and view.location)
     elseif normal[kind] then
         local sync=c.config.sync
-        plan.send,plan.export,plan.progress=sync.upload_edits,sync.upload_highlights,sync.reading_position
+        plan.send,plan.export,plan.progress=sync.local_changes,sync.local_changes,sync.reading_position
     else plan.phase="files" end
     return plan
 end
@@ -56,8 +56,8 @@ function Operations.options(host,plan,resuming)
         next_batch=kind=="load_next",metadata_only=preview[kind]}
     if normal[kind] and (plan.phase=="preview" or plan.phase=="changes") then
         local sync=c.config.sync
-        options.send=plan.send and sync.upload_edits
-        options.export=plan.export and sync.upload_highlights
+        options.send=plan.send and sync.local_changes
+        options.export=plan.export and sync.local_changes
         options.progress=plan.progress and sync.reading_position
     end
     return options
@@ -132,8 +132,7 @@ function Operations.execute(job,active,options,token)
         result.error=err
         if scope then
             local stats=files:counts(scope)
-            result.message=("%d of %d ready, %d still needed, %d checked"):format(
-                stats.ready,stats.total,stats.total-stats.ready,checked or 0)
+            result.message=("%d checked, %d still needed"):format(checked or 0,stats.total-stats.ready)
         else result.message=("%d checked, %d need attention"):format(checked or 0,failed) end
     end
     return result

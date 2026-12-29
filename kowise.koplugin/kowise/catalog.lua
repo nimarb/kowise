@@ -155,7 +155,7 @@ local function columns(c)
     coalesce(d.last_local,d.opened) AS last_read,f.path,f.bytes,f.kind,f.state,f.opened AS verified,f.reason,f.pinned,f.cover,f.media,
     (SELECT count(*) FROM changes c WHERE c.id=d.id) AS pending,
     (SELECT count(*) FROM changes c WHERE c.id=d.id AND (c.state!='queued' OR ]]..
-        (c.config.sync.upload_edits and "c.field!='reading_progress'" or "0").." OR "..
+        (c.config.sync.local_changes and "c.field!='reading_progress'" or "0").." OR "..
         (c.config.sync.reading_position and "c.field='reading_progress'" or "0")..")) AS waiting"
 end
 local join=" FROM documents d LEFT JOIN files f ON f.id=d.id "

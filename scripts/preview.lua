@@ -5,7 +5,7 @@ local UI=require("ui/uimanager")
 G_reader_settings:saveSetting("home_dir",root.."/books")
 G_reader_settings:saveSetting("extra_plugin_paths",{root.."/plugins"})
 
--- A sample ID must never reach Reader, even if someone changes Stay offline.
+-- A sample ID must never reach Reader, even if someone changes Airplane mode.
 require("userpatch").registerPatchPluginFunc("kowise",function(plugin)
     local function previewOnly(self)
         self:notice("This preview uses sample articles. Readwise sign-in and sync are disabled.")
@@ -46,7 +46,7 @@ local samples={
 local function seed(plugin)
     local c=plugin.catalog
     if c:state("sample_library") then return end
-    c.config:set("sync","offline",true)
+    c.config:set("sync","airplane_mode",true)
     local rows={}
     for i,story in ipairs(samples) do
         local tag=story[2]

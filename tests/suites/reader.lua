@@ -2,6 +2,24 @@ local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local widget,display,actions,fileManager=helpers.widget,helpers.display,helpers.actions,helpers.fm
 
+test("article spacing applies only to KOWise HTML and preserves reader tweaks",function()
+    local host=dofile("kowise.koplugin/main.lua")
+    local root=require("datastorage"):getFullDataDir()
+    local stem=root.."/kowise-library/local/"..string.rep("a",32)
+    local doc={}
+    function doc:setStyleSheet(base,css) self.base,self.css=base,css end
+    local ui={document=doc,typeset={css="epub.css"},styletweak={getCssText=function()return "p { color: black; }" end}}
+    for _,path in ipairs({root.."/other.html",stem..".epub",stem..".pdf","/other"..stem..".html"}) do
+        doc.file=path
+        host.onReadSettings({ui=ui})
+        eq(doc.css,nil)
+    end
+    doc.file=stem..".html"
+    host.onReadSettings({ui=ui})
+    eq(doc.base,"epub.css")
+    eq(doc.css,"p { text-indent: 0; margin-bottom: 0.6em; }\np { color: black; }")
+end)
+
 test("plugin installs menu and actions, opens KOReader, captures marks and returns once to a saved list",function()
     local host=dofile("kowise.koplugin/main.lua")
     local function boot(path)
@@ -53,7 +71,7 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     c:ingest({d,item("current",{tags={"alpha"}})})
     assert(h.files:save(d))
     c.config:set("library","preview_limit",1)
-    c.config:set("sync","offline",true)
+    c.config:set("sync","airplane_mode",true)
     c:saveState("view",{location="later",anchor="old-copy",tag="filtered"})
     local summary={status="reading"}
     h.ui.document={file=h.files:readable(d.id)}
@@ -114,7 +132,7 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     dialog.buttons[1][2].callback()
     assert(h.home)
     eq(table.concat(c:detail(d.id).tags,","),"alpha,finished,manual")
-    eq(c:status().localOnly,1)
+    eq(c:status().waiting,1)
     assert(c:undo())
     eq(table.concat(c:detail(d.id).tags,","),"alpha,manual")
     c:close()
@@ -206,10 +224,10 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     eq(#calls,0)
     local c=h.catalog
     eq(c:detail("local-only"),nil)
-    c.config:set("sync","offline",true)
+    c.config:set("sync","airplane_mode",true)
     h:start(h.browser,"sync")
     eq(#calls,0)
-    c.config:set("sync","offline",false)
+    c.config:set("sync","airplane_mode",false)
     eq(h.browser.mode,"sync")
     h:start(h.browser,"sync")
     eq(h.browser.mode,"library")
@@ -217,6 +235,7 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     eq(c:tagSuggestions(nil,"web",1,5)[1].name,"Web")
     eq(tokens[1],"dummy-1")
     eq(c:detail("retrieved").state,"ready")
+    c.config:set("sync","local_changes",false)
     c:edit("retrieved","location","archive")
     h:start(h.browser,"sync")
     eq(table.concat(calls,","),"network,list,list,body,tags,network,list,list")
@@ -318,12 +337,12 @@ test("Add to Readwise saves only the tapped web link, including from unrelated b
         return reply
     end
     h:settings():setToken("link-test")
-    h:settings():set("sync","offline",true)
+    h:settings():set("sync","airplane_mode",true)
     add.callback()
     eq(closed,1)
-    assert(h.last:find("Stay offline"))
+    assert(h.last:find("Airplane mode"))
     eq(#requests,0)
-    h:settings():set("sync","offline",false)
+    h:settings():set("sync","airplane_mode",false)
     h:connect()
     h.catalog:saveState("paused_job",{kind="download"})
     h.catalog:saveState("last_transfer",{kind="download",message="Storage budget reached"})
@@ -341,7 +360,6 @@ test("Add to Readwise saves only the tapped web link, including from unrelated b
     local hints={}
     for _,row in ipairs(rows) do hints[row.title]=row.sub end
     eq(hints["Sync diagnostics"],"Storage budget reached")
-    assert(hints["Downloads"])
     reply={code=200,body='{"id":"new-article"}'}
     add.callback()
     eq(h.last,"Already in Readwise")

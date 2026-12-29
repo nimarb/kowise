@@ -80,8 +80,8 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         local function section(title,sub,mode)
             rows[#rows+1]=row(title,sub,function()self:push(mode)end)
         end
-        rows[1]=row("Reader access token",self.host:hasToken() and "Configured. Tap to change token on save"
-            or "Enter here or use settings/kowise.json",function()
+        rows[1]=row("Reader access token",self.host:hasToken() and "Set. Tap to change token on save"
+            or "Unset. Enter here or use settings/kowise.json",function()
             self:input("Readwise token (saved locally)","",function(s)
                 if s:match("%S") then self.host:setToken(s:match("^%s*(.-)%s*$"),self) end
             end,"password")
@@ -89,7 +89,7 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
         section("Library","Sources, tabs, appearance and swipes","librarySettings")
         section("Downloads","Selection, storage and images","downloadSettings")
         section("Reading","Article formatting and finish actions","readingSettings")
-        section("Sync","Offline mode, uploads and position","syncSettings")
+        section("Sync","Airplane mode, uploads and position","syncSettings")
         section("Advanced","Full inventory, external access and search","advanced")
         return "Settings",rows
     end
@@ -178,7 +178,9 @@ return function(Browser,row,checkbox,locations,sourceText,scopes)
     end
     function Browser:syncSettings()
         local rows={}
-        for _,key in ipairs({"offline","upload_edits","upload_highlights","reading_position"}) do addFlag(self,rows,key) end
+        addFlag(self,rows,"airplane_mode")
+        addFlag(self,rows,"local_changes")
+        addFlag(self,rows,"reading_position")
         return "Sync",rows
     end
     function Browser:advanced()

@@ -22,10 +22,16 @@ function Settings:apply(data)
             data.reading[key]=nil
         end
     end
+    if object(data.sync) then
+        data.sync.upload_edits,data.sync.upload_highlights=nil,nil
+    end
     self.data=data
     self.token=Settings.validToken(data.token) and data.token or nil
     self.library,self.downloads=copy(data.library),copy(data.downloads)
     self.reading,self.sync=copy(data.reading),copy(data.sync)
+    if self.invalid or self.sync.local_changes~=nil and type(self.sync.local_changes)~="boolean" then
+        self.sync.local_changes=false
+    end
     self.reading.finish_tag=Options.tagName(self.reading.finish_tag)
     for key,rule in pairs(Options.flags) do
         local group=self[rule.group]
@@ -125,8 +131,11 @@ function Settings:setToken(token)
     assert(Settings.validToken(token))
     if token==self.token then return end
     local data=copy(self.data)
-    data.token,data.sync=token,copy(data.sync)
-    data.sync.upload_edits,data.sync.upload_highlights,data.sync.reading_position=false,false,false
+    data.token=token
+    if self.token then
+        data.sync=copy(data.sync)
+        data.sync.local_changes,data.sync.reading_position=false,false
+    end
     self:save(data)
 end
 

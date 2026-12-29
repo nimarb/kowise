@@ -245,6 +245,19 @@ function Kowise:dismissTransfer()
     self.transferResult=nil
     self:updateTransfer(true)
 end
+
+-- Style cached articles before layout without rewriting files or their checksums.
+function Kowise:onReadSettings()
+    local doc=self.ui.document
+    if not doc or not doc.setStyleSheet or not doc.file then return end
+    local root,name=doc.file:match("^(.*)/kowise%-library/[^/]+/(%x+)%.html$")
+    if not name or #name~=32 or root~=ffiUtil.realpath(Storage:getFullDataDir()) then return end
+
+    -- Keep KOReader's stylesheet and let the reader's own tweaks take priority.
+    local tweaks=self.ui.styletweak:getCssText() or ""
+    doc:setStyleSheet(self.ui.typeset.css,"p { text-indent: 0; margin-bottom: 0.6em; }\n"..tweaks)
+end
+
 function Kowise:onReaderReady()
     self.readerReady,self.wasReader=true,true
     if self.transfer then self:updateTransfer(true) end
@@ -296,7 +309,7 @@ function Kowise:capture()
     end
     self.catalog:capture(self.ui.document.file,marks,progress,baseline)
     if newlyRead and self.catalog:finish(self.managed.id)==false then
-        self:notice("Finish tag skipped. Check Pending & review before adding it.")
+        self:notice("Finish tag skipped. Check Unsynced Changes before adding it.")
     end
     self.wasFinished=complete
 end
@@ -410,7 +423,7 @@ function Kowise:onKowiseArchiveNext()
     local nextDoc=c:nextReady(view,id,function(candidate) return self.files:readable(candidate) end)
     local nextPath=nextDoc and nextDoc.path
     if not c:edit(id,"location","archive",doc) then
-        self:notice("A move is being sent or needs review. In the library, hold Sync and open Pending & review.")
+        self:notice("A move is being sent or needs review. In the library, hold Sync and open Unsynced Changes.")
         return true
     end
     view.anchor=nextPath and nextDoc.id or nil

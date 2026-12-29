@@ -53,6 +53,8 @@ The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile.
 
 ## Running tests
 
+Test what a setting changes, such as whether Airplane mode blocks requests. Skip tests that only check a default, an obsolete key being ignored, or a value surviving a save and reload.
+
 On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. Set `RELEASE_TAG=v1.0.0` to check the packaged version too.
 
 ### Other hosts
