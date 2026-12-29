@@ -40,6 +40,7 @@ end)
 
 test("refresh rolls the library forward while old copies, pending edits and pins remain accessible",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     local f=files(c)
     c.config:set("library","preview_limit",2)
     sync(c,function()return listed({item("old"),item("edit")},"rest")end)
@@ -78,8 +79,9 @@ test("refresh rolls the library forward while old copies, pending edits and pins
     c:close()
 end)
 
-test("huge default library requests one metadata page and only the selected body IDs, even on recheck",function()
+test("a refresh rotates the oldest download within one metadata page",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     local f=files(c)
     local calls,bodies=0,0
     local function api(q)
@@ -89,18 +91,22 @@ test("huge default library requests one metadata page and only the selected body
             eq(q.cursor,nil)
             local page={}
             for i=1,100 do page[i]=item(("article-%03d"):format(i)) end
+            if calls>1 then page[100]=item("latest",{saved_at="2025-03-02T00:00:00Z"}) end
             return {code=200,data={count=1000000,results=page,nextPageCursor="do-not-fetch"}}
         end
         eq(q.op,"body")
         bodies=bodies+1
         return listed({item(q.id,{html_content="Body"})})
     end
-    eq(sync(c,api,{files=f}).ready,10)
-    eq(sync(c,api,{files=f,full=true,limit=1}).ready,1)
+    eq(sync(c,api,{files=f}).ready,50)
+    local oldest=assert(f:readable("article-050"))
+    eq(sync(c,api,{files=f,full=true}).ready,1)
+    eq(io.open(oldest),nil)
+    assert(f:readable("latest"))
     eq(calls,2)
-    eq(bodies,11)
+    eq(bodies,51)
     eq(c:page({}).count,100)
-    eq(f:counts("active").ready,11)
+    eq(f:counts("active").ready,50)
     c:close()
 end)
 
@@ -166,6 +172,7 @@ end)
 
 test("filters and body selection use the last published set during a paused refresh",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     c.config:set("library","preview_limit",2)
     local f=files(c)
     sync(c,function()return listed({item("old-1",{tags={"old"}}),item("old-2",{tags={"old"}})},"end")end)
@@ -211,10 +218,9 @@ end)
 
 test("batch navigation loads only the next capped set and keeps local history across restart",function()
     local path=os.getenv("KOWISE_TMPDIR").."/batches.db"
-    local c=catalog(path,758)
+    local c=catalog(path)
     eq(c.config.library.preview_limit,100)
-    eq(c.config.downloads.per_sync,5)
-    eq(c.config.source,"new")
+    c.config:set("library","locations",{"inbox"})
     c.config:set("library","preview_limit",2)
     sync(c,function()return listed({item("a"),item("b")},"page-2")end)
     c:edit("a","notes","stay local")
@@ -276,6 +282,7 @@ end)
 
 test("oversized page, continuation across interruption, and expiration keep the published batch",function()
     local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     c.config:set("library","preview_limit",2)
     local function page(q)
         eq(q.cursor,nil)
@@ -304,7 +311,8 @@ test("oversized page, continuation across interruption, and expiration keep the 
 end)
 
 test("empty location prompts for a metadata load and an offline tab never requests anything",function()
-    local c=catalog(nil,758)
+    local c=catalog()
+    c.config:set("library","locations",{"inbox"})
     sync(c,function()return listed({item("a")})end)
     local starts=0
     local w=widget(c,files(c),{start=function(_,b,mode)
@@ -413,8 +421,8 @@ test("unused location slots roll over and a one-item limit rotates between sourc
     c:close()
 end)
 
-test("100 previews from Later and Archive use two lists and a single file budget",function()
-    local c=catalog(nil,1264)
+test("100 previews from Later and Archive use separate download counts",function()
+    local c=catalog()
     c.config:set("library","locations",{"later","archive"})
     local f=files(c)
     local transport=require("kowise/transport")
@@ -446,12 +454,12 @@ test("100 previews from Later and Archive use two lists and a single file budget
     eq(#bodies,0)
     eq(c:page({location="all"}).count,100)
     eq(f:counts("active").total,50)
-    eq(f:counts("library").total,100)
-    eq(sync(c,api,{files=f,phase="files"}).ready,10)
+    eq(f:counts("library").total,55)
+    eq(sync(c,api,{files=f,phase="files"}).ready,50)
     for _,loc in ipairs(bodies) do eq(loc,"later") end
-    eq(sync(c,api,{files=f,phase="files",scope="library",limit=0}).ready,90)
-    eq(#bodies,100)
+    eq(sync(c,api,{files=f,phase="files",scope="library"}).ready,5)
+    eq(#bodies,55)
     eq(#lists,2)
-    eq(f:counts("library").ready,100)
+    eq(f:counts("library").ready,55)
     c:close()
 end)

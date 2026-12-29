@@ -34,29 +34,44 @@ function Selection.autoDownloadFeed(config)
     return config.library.feed_mode=="read" and config.library.preview_limit>0 and Sources.selected(config.source).feed
 end
 
-local scopeClause={
-    manual="0",
-    active="d.location IN ('new','later','shortlist')",
-    library="d.location IN ('new','later','shortlist','archive')",
-    shortlist="(d.location='shortlist' OR (d.location IN ('new','later') AND EXISTS(SELECT 1 FROM labels WHERE document=d.id AND name='shortlist')))",
-}
-function Selection.downloads(scope,c)
-    local rule=assert(scopeClause[scope])
-    if (scope=="active" or scope=="library") and Selection.autoDownloadFeed(c.config) then
-        rule=rule.." OR d.location='feed'"
+local recent={key="recent_count",where="d.location!='archive'",order="d.saved DESC,d.id"}
+local archived={key="archived_count",where="d.location='archive'",order="d.moved DESC,d.saved DESC,d.id"}
+Selection.groups={recent,archived}
+
+local function recentSources(scope,config)
+    if scope=="shortlist" then
+        return [[(d.location='shortlist' OR (d.location IN ('new','later') AND
+            EXISTS(SELECT 1 FROM labels WHERE document=d.id AND name='shortlist')))]]
     end
-    rule="("..rule..") AND coalesce(f.state,'')!='removed'"
-    local explicit="f.pinned=1 OR f.priority>0"
+    if Selection.autoDownloadFeed(config) then return "d.location IN ('new','later','shortlist','feed')" end
+    return "d.location IN ('new','later','shortlist')"
+end
+
+-- Rank existing copies alongside eligible previews so browsing an older
+-- batch cannot replace newer copies or cause repeated downloads.
+local function selectedIds(group,config,source,window)
+    if window then source=source.." AND d.id IN ("..window..")" end
+    local candidates="SELECT d.id FROM documents d WHERE "..source
+    local count=config.downloads[group.key]
+    if count==0 then return candidates end
+    local ranked=[[SELECT d.id FROM documents d LEFT JOIN files f ON f.id=d.id
+        WHERE d.id IN (]]..candidates..[[ UNION SELECT id FROM files WHERE state='ready')
+        AND ]]..group.where..[[ AND coalesce(f.pinned,0)=0 AND coalesce(f.state,'')!='removed'
+        ORDER BY ]]..group.order.." LIMIT "..count
+    return candidates.." AND d.id IN ("..ranked..")"
+end
+
+function Selection.downloads(scope,c)
+    local ids={"SELECT id FROM files WHERE pinned=1 OR priority>0"}
     if scope~="manual" then
-        local ids=Selection.windowIds(c)
-        if ids then
-            -- Constrain the candidate set before sorting or counting. Pins
-            -- and explicitly requested downloads survive a window change.
-            return "d.id IN (SELECT id FROM ("..ids..") UNION SELECT id FROM files WHERE pinned=1 OR priority>0)"
-                .." AND (("..rule..") OR "..explicit..")"
+        local window=Selection.windowIds(c)
+        local source=recentSources(scope,c.config)
+        ids[#ids+1]=selectedIds(recent,c.config,source,window)
+        if scope=="library" then
+            ids[#ids+1]=selectedIds(archived,c.config,archived.where,window)
         end
     end
-    return "(("..rule..") OR "..explicit..")"
+    return "d.id IN ("..table.concat(ids," UNION ")..") AND coalesce(f.state,'')!='removed'"
 end
 
 function Selection.limited(view)

@@ -1,4 +1,5 @@
 -- Reconstruct a small passive HTML vocabulary. Never copy arbitrary attributes.
+local Options=require("kowise/options")
 local Content={}
 local allowed={}
 for name in ("p div span section article aside h1 h2 h3 h4 h5 h6 strong b em i u s sup sub pre code blockquote ul ol li dl dt dd table thead tbody tr th td figure figcaption br hr a"):gmatch("%S+") do
@@ -20,7 +21,7 @@ local style="<style>a[href]{color:inherit;text-decoration:underline}"..
 function Content.article(raw,image,formatting,cap)
     local plain=formatting~=false
     local body=raw.html_content
-    if type(body)~="string" or #body>5*1024*1024 then return nil,"Missing or oversized article" end
+    if type(body)~="string" or #body>Options.bytes(Options.limits.article_mb.max) then return nil,"Missing or oversized article" end
     local title=escape(type(raw.title)=="string" and raw.title or "Untitled")
     local pictures={}
     local parts={'<!DOCTYPE html><html><head><meta charset="utf-8"><title>',title,

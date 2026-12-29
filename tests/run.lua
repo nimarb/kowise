@@ -39,8 +39,8 @@ local function eq(got, expected)
     assert(got == expected, "expected "..tostring(expected)..", got "..tostring(got))
 end
 
-local function catalog(path,edge)
-    local config=require("kowise/settings").open(path and path..".json",edge)
+local function catalog(path)
+    local config=require("kowise/settings").open(path and path..".json")
     return require("kowise/catalog").open(path or ":memory:",false,config)
 end
 
@@ -57,7 +57,7 @@ local function sync(c,request,options)
     -- Standalone calls simulate a fresh task, including the host's checkpoint cleanup.
     local opts={}
     for key,value in pairs(options or {}) do opts[key]=value end
-    opts.plan={phase=opts.phase or "preview",scope=opts.scope or "active",limit=opts.limit,ids=opts.ids}
+    opts.plan={phase=opts.phase or "preview",scope=opts.scope or "active",ids=opts.ids}
     local result=engine:run(opts)
     c:saveState("paused_job",nil)
     return result
@@ -67,7 +67,7 @@ local function listed(rows,cursor)
 end
 local function files(c)
     local f=require("kowise/files")
-    return f.new(c,profileDir(),function() return 9000000000 end)
+    return f.new(c,profileDir(),function() return 9000000000 end,{protected=function()return false end})
 end
 local function samplePDF()
     local body="%PDF-1.6\n"

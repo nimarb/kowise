@@ -22,26 +22,6 @@ test("only safe article content becomes readable and archive keeps the original 
     c:close()
 end)
 
-test("budget counts missing bodies once across locations and never removes anything",function()
-    local c=catalog()
-    local f=files(c)
-    c:ingest({item("a"),item("b",{location="later"}),item("c",{location="archive"}),item("d",{location="shortlist"})})
-    assert(f:save(item("a",{html_content="<p>Existing</p>"})))
-    local function body(q)
-        return listed({item(q.id,{html_content="<p>Hello!</p>"})})
-    end
-    local options={phase="files",files=f,scope="active",limit=1}
-    eq(sync(c,body,options).ready,1)
-    eq(c:page({ready=true}).count,2)
-    eq(sync(c,body,options).ready,1)
-    eq(sync(c,body,options).ready,0)
-    eq(c:page({ready=true}).count,3)
-    f:queue("c")
-    eq(sync(c,body,options).ready,1)
-    eq(c:page({ready=true}).count,4)
-    c:close()
-end)
-
 test("raw PDFs require a complete local original and cannot fall back to a login page",function()
     local c=catalog()
     local f=files(c)
@@ -62,7 +42,7 @@ local function pngHeader(w,h)
     return "\137PNG\r\n\26\n\0\0\0\13IHDR"..be(w)..be(h)
 end
 
-test("large inline pictures and covers shrink in workers, preserving the shared budget",function()
+test("large inline pictures and covers shrink in workers",function()
     local c=catalog()
     local f=files(c)
     local d=item("large",{image_url="https://media.invalid/cover",
@@ -74,7 +54,7 @@ test("large inline pictures and covers shrink in workers, preserving the shared 
     local function fetch(q)
         if q.url==d.image_url then
             eq(worker,"Saving cover")
-            eq(q.cap,6291456-#picture)
+            eq(q.cap,6291456)
             return {code=200,body=pngHeader(1200,630)}
         end
         eq(worker,"Preparing article")
@@ -276,7 +256,7 @@ test("native PDF checks, failed opens and confirmed opens have different outcome
     c:close()
 end)
 
-test("storage previews unopened copies and rechecks pins, sidecars and pending work before local removal",function()
+test("local removal rechecks pins, sidecars and pending work",function()
     local c=catalog()
     local f=files(c)
     local sidecar={}
@@ -303,34 +283,28 @@ test("storage previews unopened copies and rechecks pins, sidecars and pending w
     assert(not f:removeCopy(approved))
     f:pin("delete",false)
     local w=widget(c,f)
-    display.tap(w,"Menu")
-    display.tap(w,"Storage")
-    display.tap(w,"Review downloads")
-    display.tapCheckbox(w,"A day delete",false)
-    display.tap(w,"Remove 1 downloads")
-    assert(f:readable("delete"))
-    display.tap(w,"Confirm removal")
+    display.tap(w,"A day delete","hold")
+    display.tap(w,"Remove download")
     eq(io.open(path),nil)
     eq(c:detail("delete").state,"removed")
     eq(c:detail("delete").title,"A day delete")
     eq(#f:jobs("active",1,"delete"),0)
     eq(c:status().edits,1)
-    eq(f:storage().copies,5)
-    display.tap(w,"A day delete","hold")
+    eq(f:copyCount(),5)
     display.tap(w,"Restore on device")
     eq(f:jobs("manual",1)[1].id,"delete")
     c:close()
 end)
 
-test("Storage edits bounded sizes on a small screen and enforces the original file cap",function()
+test("Downloads edits bounded sizes on a small screen and enforces the original file cap",function()
     local c=catalog()
     local f=files(c)
     display.w,display.h=758,1024
     local w=widget(c,f)
-    w:push("storage")
+    w:push("downloadSettings")
     display.paint(w)
     local bytes=require("kowise/options").bytes
-    eq(bytes(c.config.downloads.article_mb),7864320)
+    eq(bytes(c.config.downloads.article_mb),15728640)
     eq(bytes(c.config.downloads.images_mb),6291456)
     eq(bytes(c.config.downloads.original_mb),33554432)
     local answer="7,5"
@@ -352,12 +326,17 @@ test("Storage edits bounded sizes on a small screen and enforces the original fi
     eq(c.config.downloads.images_mb,0)
     local pdf=item("doc",{category="pdf",source_url="https://example.invalid/test.pdf"})
     local article=item("giant",{html_content=string.rep("x",1024*1024)})
-    local plain=item("plain",{html_content='<img src="https://example.invalid/image">Body'})
+    local plain=item("plain",{image_url="https://example.invalid/cover",
+        html_content='<img src="https://example.invalid/image">Body'})
     c:ingest({pdf,article,plain})
     local ok,reason=f:save(article)
     assert(not ok and reason:find("size limit"))
     eq(f:readable(article.id),nil)
-    assert(f:save(plain,function()error("images are disabled")end))
+    assert(f:save(plain,function(q)
+        eq(q.url,plain.image_url)
+        return {code=200,body=pngHeader(256,256)}
+    end))
+    assert(c:detail(plain.id).cover)
     assert(not f:save(pdf,function(q)
         eq(q.cap,1024*1024)
         return {code=0,reason="Response too large"}
@@ -367,7 +346,7 @@ test("Storage edits bounded sizes on a small screen and enforces the original fi
     c:close()
 end)
 
-test("inline images and cover share a budget, skipped images preserve article text",function()
+test("inline images have a separate budget and skipped images preserve article text",function()
     local c=catalog()
     local f=files(c)
     c.config:set("downloads","images_mb",3)
@@ -375,7 +354,7 @@ test("inline images and cover share a budget, skipped images preserve article te
         html_content=string.rep('<img src="https://images.invalid/x" alt="Alt">',3)..
             '<img src="file:bad">Article body'})
     c:ingest({d})
-    local expected={3072,1536,768,640}
+    local expected={3072,1536,768,6144}
     local sizes={1536,768,128}
     local calls=0
     local png=pngHeader(256,256)
@@ -384,9 +363,7 @@ test("inline images and cover share a budget, skipped images preserve article te
         eq(q.op,"image")
         eq(q.url,calls==4 and d.image_url or "https://images.invalid/x")
         eq(q.cap,expected[calls]*1024)
-        if calls==4 then
-            return {code=200,body=png..string.rep("0",q.cap-#png)}
-        end
+        if calls==4 then return {code=200,body=png} end
         if calls==3 then return {code=0,bytes=sizes[calls]*1024} end
         return {code=200,body=png..string.rep("0",sizes[calls]*1024-#png)}
     end))

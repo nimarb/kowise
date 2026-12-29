@@ -1,7 +1,6 @@
 local State=require("kowise/file_state")
 -- List actions share one bounded, ordered preview. No action targets
 -- invisible pages just because a filter happens to match them.
-local Options=require("kowise/options")
 local Actions={}
 local function row(title,sub,tap)
     return {title=title,sub=sub,tap=tap}
@@ -48,8 +47,7 @@ function Actions.actions(w)
     local c=w.catalog
     local batch=w:batchState()
     local cap=c.config.library.preview_limit
-    local n=c.config.downloads.per_sync
-    n=math.min(100,Options.downloadLimit(c.config,n==0 and 10 or n))
+    local n=10
     local rows={
         row("Settings","Account, library, downloads and sync",function()w:push("settings")end),
         row("Download next "..n,"First eligible articles in this sort order",function()
@@ -59,7 +57,7 @@ function Actions.actions(w)
         end),
         row("Select articles","Download, tag or archive across pages",function()
             w.picks={}
-            w:home()
+            w:push("library")
         end),
     }
     if batch.more then
@@ -69,7 +67,6 @@ function Actions.actions(w)
     if batch.previous then
         rows[#rows+1]=row("Previous batch","Return without connecting",function()w:stepBatch(-1)end)
     end
-    rows[#rows+1]=row("Storage","Review downloads on this Kindle",function()w:push("storage")end)
     local title=batch.number and batch.number>1 and ("Menu (Batch "..batch.number..")") or "Menu"
     return title,rows
 end
@@ -78,13 +75,12 @@ function Actions.plan(w,list)
     local rows={}
     local function queue(now)
         local queued=w.files:enqueue(ids(list))
-        w.picks=nil
         w:home()
         if now and #queued>0 then w.host:start(w,"download",queued)
         else w.host:notice(#queued.." queued, "..(#list-#queued).." skipped") end
     end
     if w:canDownloadNow() then
-        rows[#rows+1]=row("Download now","Only these "..#list.." (sync limits apply)",function()queue(true)end)
+        rows[#rows+1]=row("Download now","Only these "..#list,function()queue(true)end)
     end
     rows[#rows+1]=row("Queue for sync","Preserve this order, even after sorting again",function()queue(false)end)
     for i,d in ipairs(list) do
@@ -97,7 +93,6 @@ function Actions.reviewPicks(w,list)
     local function commit(field,value,message)
         w.host:confirm(message.." for "..#list.." selected articles? Changes stay local until you sync with edits enabled.",function()
             local count,skipped=w.catalog:editMany(ids(list),field,value)
-            w.picks=nil
             w:home()
             if #skipped>0 then
                 w:text(count.." changed, "..#skipped.." skipped",table.concat(skipped,"\n"))
@@ -117,7 +112,7 @@ function Actions.reviewPicks(w,list)
         row("Add tag","Search or create a tag. Existing tags stay",function()
             w:push("tags",{title="Add tag",choose=function(tag)commit("tags",tag,"Add #"..tag)end})
         end),
-        row("Archive selected","Keep local copies",function()commit("location","archive","Set Archive")end),
+        row("Archive selected","Archived download limits apply",function()commit("location","archive","Set Archive")end),
         row("Keep selecting","Continue across pages",function()w:onBack()end),
     }
     for i,d in ipairs(list) do
@@ -129,94 +124,19 @@ function Actions.reviewPicks(w,list)
     return #list.." selected",rows
 end
 
-function Actions.storage(w)
-    local s=w.files:storage()
-    local free=w.files.free()
-    local rows={
-        row(s.copies.." copies ("..amount(s.bytes)..")",amount(s.archived).." in Archive",
-            function()w:setView({location="all",preset="downloads"})end),
-        row("Review downloads",s.candidates.." candidates (unopened copies only)",function()
-            w:push("cleanup",{})
-        end),
-        row(free and amount(free).." free" or "Storage unavailable","256 MiB reserved. No automatic removal",function()
-            w:text("Local storage","Only unopened, unchanged Kowise downloads without pins, sidecars, annotations or pending edits can be removed. Totals cover reading copies. Removing a copy preserves its library entry and never changes Reader. Tap Restore on device to download it again.")
-        end),
-    }
-    for _,key in ipairs({"storage_mb","article_mb","images_mb","original_mb"}) do
-        local rule=Options.limits[key]
-        local value=w.catalog.config.downloads[key]
-        local label=key=="storage_mb" and value==0 and "Unlimited" or value.." MiB"
-        rows[#rows+1]=row(rule.title,label..". "..rule.hint,function()
-            local range=rule.min.."–"..rule.max.." MiB"
-            w:input(rule.title.." ("..range..")",tostring(value),function(answer)
-                local number=answer:match("^%s*(%d+[.,]?%d?)%s*$")
-                local n=number and tonumber((number:gsub(",",".")))
-                if not Options.validLimit(key,n) then
-                    w.host:notice("Enter "..range.." with up to one decimal place.")
-                    return
-                end
-                if w.host.transfer then w.host:pauseTransfer() end
-                w.catalog.config:set("downloads",key,n)
-                w:rebuild()
-            end,"number")
-        end)
+function Actions.confirmRemoval(w,d)
+    local file=w.files:removable(d.id)
+    if not file or file.path~=d.path then
+        w.host:notice(d.title.." is protected or changed. No download removed.")
+        return
     end
-    rows[#rows+1]=row("Budget usage",amount(w.files:usage()).." for copies and covers",function()
-        w:text("Storage budget","Notes, search data and exports are separate. A full budget pauses downloads. Review local copies to free space.")
-    end)
-    return "Storage",rows
-end
-
-function Actions.cleanup(w,picks)
-    local rows={}
-    local list,page,pages=w.files:cleanupPage(w.sheet_page,math.max(1,w.capacity-1))
-    rows[1]=row("Remove "..#picks.." downloads","Select up to 20 and confirm removal",function()
-        if #picks==0 then w.host:notice("Select a local copy first.") return end
-        Actions.confirmRemoval(w,picks)
-    end)
-    for _,d in ipairs(list) do
-        local selected
-        for i,pick in ipairs(picks) do if pick.id==d.id then selected=i end end
-        local entry=row(d.title,amount(d.bytes).." (ID: "..d.id..")",function()
-            if selected then table.remove(picks,selected)
-            elseif #picks<20 then picks[#picks+1]=d
-            else w.host:notice("Review these 20 downloads first.") end
-            w:rebuild()
-        end)
-        entry.checked=selected~=nil
-        rows[#rows+1]=entry
-    end
-    return "Local copies",rows,page,pages
-end
-
-function Actions.confirmRemoval(w,picks)
-    local preview,bytes={},0
-    for _,d in ipairs(picks) do
-        local file=w.files:removable(d.id)
-        if not file or file.path~=d.path or d.digest and d.digest~=file.digest then
-            w.host:notice(d.title.." is protected or changed. No downloads removed.")
+    w.host:confirm("Remove the local copy of “"..d.title.."” ("..amount(file.bytes)..")? The article stays in Reader.",function()
+        if not w.files:removeCopy(file) then
+            w.host:notice("Could not remove this copy.")
             return
         end
-        preview[#preview+1]=file
-        bytes=bytes+file.bytes
-    end
-    w:push("removePreview",{list=preview,bytes=bytes,fromDetail=w.mode=="detail"})
-end
-function Actions.removePreview(w,preview)
-    local rows={row("Confirm removal",amount(preview.bytes).." (local files only)",function()
-        w.host:confirm("Remove "..#preview.list.." local copies ("..amount(preview.bytes)..")? Reader and library entries stay unchanged. Restore manually to download again.",function()
-            local count=0
-            for _,d in ipairs(preview.list) do
-                if w.files:removeCopy(d) then count=count+1 end
-            end
-            if preview.fromDetail then w:onBack() else w:home() end
-            w.host:notice(count.." removed, "..(#preview.list-count).." skipped")
-        end)
-    end)}
-    for _,d in ipairs(preview.list) do
-        rows[#rows+1]=row(d.title,amount(d.bytes).." (ID: "..d.id..")",function()w:text(d.title,d.id.."\n"..d.path)end)
-    end
-    return #preview.list.." local copies",rows
+        w:rebuild()
+    end)
 end
 
 return Actions

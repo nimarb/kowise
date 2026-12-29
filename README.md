@@ -33,30 +33,29 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 |---|---|---|
 | `token` | Unset | Your [Readwise access token](https://readwise.io/access_token). Changing it in KOWise disables all three upload options. |
 | `library.preview_limit` | `100` | Previews per batch for Library and separately for Feed when selected. `0` loads the full inventory. |
-| `library.locations` | `["inbox"]` | Locations to preview. Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
+| `library.locations` | All locations + Feed | Combine `inbox`, `later`, `archive`, `shortlist` and `feed`. |
 | `library.tabs` | From layout | One to five named tabs in display order, e.g. `[{"name":"Inbox","location":"inbox"},{"name":"Travel","location":"all","tag":"travel"}]`. |
 | `library.layout` | `"triage"` | `triage` shows Inbox, Feed, Later, Archive and All. `classic` shows Later, Feed, Archive and All. `shortlist` adds Shortlist after Feed in the classic layout. |
 | `library.feed_mode` | `"triage"` | Tap a Feed article for actions (`triage`) or to download and open it (`read`). |
+| `library.compact` | `false` | Hide covers to fit more titles on each library page. |
+| `library.large_text` | `false` | Enlarge library text and show fewer items per page. |
+| `library.continue_reading` | `true` | Show a shortcut to the most recent unfinished article. |
+| `library.swipe_left` | `"page"` | Left swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
+| `library.swipe_right` | `"page"` | Right swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
 | `library.index_article_text` | `false` | Store article text locally for offline search. |
 | `library.saved_views` | `{}` | Named views with saved filters, searches and sorting. |
 | `library.sort_orders` | `{}` | Sort field and direction per view, e.g. `{"inbox":{"sort":"saved","reverse":false}}`. |
-| `downloads.per_sync` | `null` | New files per sync. `null` uses 5 if the shorter screen edge is ≤1080 px, otherwise 10. `0` downloads all selected files within the preview limit. |
+| `downloads.recent_count` | `50` | Keep the most recently saved articles downloaded. `0` keeps all. |
+| `downloads.archived_count` | `5` | Keep the most recently archived articles downloaded. `0` keeps all. |
 | `downloads.selection` | `"active"` | Download from `active` (Inbox, Later, Shortlist and eligible Feed previews in Read mode), `library` (also Archive), `shortlist` or `manual` (queued and pinned items). |
 | `downloads.storage_mb` | `0` | Total space for downloaded files and covers in MiB. `0` means unlimited. |
-| `downloads.article_mb` | `7.5` | Maximum HTML size per article, including embedded images (1–16 MiB). |
-| `downloads.images_mb` | `6` | Image budget per article, including the cover (0–8 MiB). `0` skips images. |
+| `downloads.article_mb` | `15` | Maximum HTML size per article, including embedded images (1–16 MiB). |
+| `downloads.images_mb` | `6` | Inline image budget per article (0–8 MiB). `0` skips inline images. Covers download separately when external downloads are allowed. |
 | `downloads.original_mb` | `32` | Maximum size per PDF or EPUB (1–128 MiB). |
-| `downloads.covers` | `true` | Save covers for new downloads. |
-| `downloads.inline_images` | `true` | Embed images in newly downloaded articles. |
 | `downloads.external` | `true` | Allow requests to publishers and image hosts for images, covers and PDFs missing from Reader. |
 | `reading.simplify_formatting` | `true` | Use consistent text size and color in newly downloaded articles. |
-| `reading.auto_archive` | `false` | Archive articles when KOReader marks them finished. Keep the local copy. |
+| `reading.auto_archive` | `false` | Archive articles when KOReader marks them finished. |
 | `reading.finish_tag` | `""` | Tag to add when an article is finished. Leave empty to disable. |
-| `reading.compact` | `false` | Hide covers to fit more titles on each library page. |
-| `reading.large_text` | `false` | Enlarge library text and show fewer items per page. |
-| `reading.continue_reading` | `true` | Show a shortcut to the most recent unfinished article. |
-| `reading.swipe_left` | `"page"` | Left swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
-| `reading.swipe_right` | `"page"` | Right swipe on a library item. Choose `page`, `archive`, `later` or `download`. |
 | `sync.offline` | `false` | Block KOWise network requests without changing Wi-Fi settings. |
 | `sync.upload_edits` | `false` | Send moves, seen status, tags and article notes to Reader on sync. |
 | `sync.upload_highlights` | `false` | Send highlights and their notes to Readwise on sync. |
@@ -70,7 +69,7 @@ Tap and hold a Tab to edit / replace it. With **Saved views** you can remember y
 
 ### Reading your Feed
 
-Sync once, open the **Feed** tab and tap to load it. You can also add `"feed"` to `library.locations`. Use `["feed"]` to load only your Feed.
+Sync loads all library locations and Feed by default. Change this in **Settings → Library → Load from**.
 
 Choose **Menu → Settings → Library → Feed mode**.
 

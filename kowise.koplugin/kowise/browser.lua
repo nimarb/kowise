@@ -25,6 +25,7 @@ local presets={}
 for _,item in ipairs(filters) do presets[item[1]]=item[2] end
 
 local function sourceText(key)
+    if key==Sources.all then return "All locations + Feed" end
     if not key then return "All locations" end
     return (key:gsub("[^,]+",locations):gsub(","," + "))
 end
@@ -51,8 +52,8 @@ function Browser:init()
     self.selected=self.readerTags
     self.stack={}
     self.sheet_page=1
-    self.compact=self.catalog.config.reading.compact
-    self.large=self.catalog.config.reading.large_text
+    self.compact=self.catalog.config.library.compact
+    self.large=self.catalog.config.library.large_text
     self:rebuild()
 end
 function Browser:invoke(action)
@@ -71,6 +72,7 @@ function Browser:push(mode,id)
 end
 function Browser:home()
     self.pendingRead=nil
+    self.picks=nil
     self.readerTags=nil
     self.stack={}
     self.mode="library"
@@ -79,7 +81,7 @@ end
 function Browser:onBack()
     self:closeTagSearch()
     if self.readerTags and #self.stack==0 then UI:close(self) return true end
-    if self.mode=="library" and self.picks then self.picks=nil self:rebuild() return true end
+    if self.mode=="library" then self.picks=nil end
     local prior=table.remove(self.stack)
     if prior then
         self.mode,self.selected,self.sheet_page=unpack(prior,1,3)
@@ -121,7 +123,6 @@ function Browser:turn(delta)
     end
 end
 function Browser:setView(view)
-    self.picks=nil
     self:applyOrder(view)
     self:home()
 end
@@ -172,7 +173,7 @@ function Browser:tapArticle(d)
 end
 
 function Browser:resumeCandidate()
-    if not self.catalog.config.reading.continue_reading or self.view.ready or self.view.preset or self.view.query or self.view.category or self.view.tag or self.picks
+    if not self.catalog.config.library.continue_reading or self.view.ready or self.view.preset or self.view.query or self.view.category or self.view.tag or self.picks
         or self.view.location=="archive" or self.view.scope then return end
     return self.catalog:resume()
 end
@@ -235,7 +236,7 @@ function Browser:library()
         button((sorts[v.sort] or "Moved")..(ascending and " ↑" or " ↓"),function()self:push("sort")end),
         button(v.within=="notes" and "Notes" or v.within=="text" and "Text" or "Search",function()self:search()end)}
     if self.picks then
-        m.header={button("Cancel",function()self.picks=nil self:home()end,.25),
+        m.header={button("Cancel",function()self:onBack()end,.25),
             button(#self.picks.." selected",function()Actions.reviewSelection(self)end,.50,true),
             button("Review",function()Actions.reviewSelection(self)end,nil,true)}
         m.tabs={button("Select page",function()Actions.pickPage(self,page.rows)end),
@@ -306,7 +307,7 @@ function Browser:requestDownload(d,onDownloaded)
 end
 
 function Browser:swipeArticle(id,direction)
-    local action=self.catalog.config.reading[direction=="west" and "swipe_left" or "swipe_right"]
+    local action=self.catalog.config.library[direction=="west" and "swipe_left" or "swipe_right"]
     if action=="page" then return false end
     local d=self.catalog:detail(id)
     if d then
@@ -352,7 +353,7 @@ function Browser:detail(id)
     end
     if d.location~="feed" then addEdits({"archive","later","new"}) end
     if d.state=="ready" then
-        add("Remove download","Check if this local copy can be removed",function()Actions.confirmRemoval(self,{d})end)
+        add("Remove download","Remove only the local copy",function()Actions.confirmRemoval(self,d)end)
     end
     add("Edit tags",#d.tags>0 and table.concat(d.tags,", ") or "No tags",function()self:push("tags",id)end)
     add("Notebook","Highlights and notes",function()self:push("notebook",id)end)
@@ -367,12 +368,12 @@ function Browser:detail(id)
     return d.title,entries
 end
 
-local settingsPages={settings=true,librarySettings=true,downloadSettings=true,
+local settingsPages={settings=true,librarySettings=true,
     readingSettings=true,syncSettings=true,advanced=true}
 
 function Browser:inSettings()
     if settingsPages[self.mode] then return true end
-    -- Shared screens such as Storage can also open outside Settings.
+    -- Shared screens such as Downloads can also open outside Settings.
     for _,entry in ipairs(self.stack) do
         if settingsPages[entry[1]] then return true end
     end

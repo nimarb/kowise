@@ -139,6 +139,7 @@ if os.getenv("KOWISE_STRESS") then
         print(("\n%.2fs ingest CPU, %.3fs restore + search + filter CPU, %.1f MiB Lua heap"):format(
             loaded-at,os.clock()-loaded,collectgarbage("count")/1024))
         c.config:set("library","preview_limit",25)
+        c.config:set("library","locations",{"inbox"})
         local limited_at=os.clock()
         local reads=0
         local outcome=sync(c,function(q)

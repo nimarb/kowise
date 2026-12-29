@@ -213,13 +213,13 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     eq(h.browser.mode,"sync")
     h:start(h.browser,"sync")
     eq(h.browser.mode,"library")
-    eq(table.concat(calls,","),"network,list,body,tags")
+    eq(table.concat(calls,","),"network,list,list,body,tags")
     eq(c:tagSuggestions(nil,"web",1,5)[1].name,"Web")
     eq(tokens[1],"dummy-1")
     eq(c:detail("retrieved").state,"ready")
     c:edit("retrieved","location","archive")
     h:start(h.browser,"sync")
-    eq(table.concat(calls,","),"network,list,body,tags,network,list")
+    eq(table.concat(calls,","),"network,list,list,body,tags,network,list,list")
     eq(c:status().edits,1)
     h:setToken("dummy-2",h.browser)
     eq(h.catalog:status().edits,0)
@@ -341,7 +341,7 @@ test("Add to Readwise saves only the tapped web link, including from unrelated b
     local hints={}
     for _,row in ipairs(rows) do hints[row.title]=row.sub end
     eq(hints["Sync diagnostics"],"Storage budget reached")
-    assert(hints["Review downloads"])
+    assert(hints["Downloads"])
     reply={code=200,body='{"id":"new-article"}'}
     add.callback()
     eq(h.last,"Already in Readwise")

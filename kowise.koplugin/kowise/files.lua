@@ -3,6 +3,7 @@ local sha256=require("ffi/sha2").sha256
 local Content=require("kowise/content")
 local Selection=require("kowise/selection")
 local Options=require("kowise/options")
+local coverLimit=Options.bytes(6)
 local Files={}
 Files.__index=Files
 
@@ -138,13 +139,13 @@ end
 -- Only plain data goes to the child. Keep conversion, inline image I/O
 -- and checksum calculation together so large HTML never crosses back.
 local function render(raw,stage,config,fetch)
-    local media=config.images and require("kowise/media").new(fetch,config.budget)
+    local media=fetch and config.budget>0 and require("kowise/media").new(fetch,config.budget)
     local image=media and function(url,bytes)return media:embed(url,bytes)end
     local html,err,omitted=Content.article(raw,image,config.formatting,config.cap)
     if media and media.paused then return {error="Paused"} end
     if not html then return {error=err} end
     if not write(stage,html) or size(stage)~=#html then return {error="Write failed"} end
-    return {omitted=omitted,digest=digest(stage),budget=media and media.budget,requests=media and media.remaining}
+    return {omitted=config.budget==0 and 0 or omitted,digest=digest(stage)}
 end
 
 function Files:save(raw,request,process)
@@ -171,7 +172,6 @@ function Files:save(raw,request,process)
     if not self:discardCover(id) then return self:fail(id,"Could not replace cover") end
     local omitted,streamDigest
     local downloads=self.c.config.downloads
-    local media=request and downloads.external and require("kowise/media").new(request,Options.bytes(downloads.images_mb))
     if raw.category=="pdf" or raw.category=="epub" then
         kind=raw.category
         local url=raw.raw_source_url
@@ -196,8 +196,8 @@ function Files:save(raw,request,process)
         end
     else
         local article=Options.bytes(downloads.article_mb)
-        local config={cap=math.min(article,safe),budget=media and media.budget,
-            images=media and downloads.inline_images,formatting=self.c.config.reading.simplify_formatting}
+        local config={cap=math.min(article,safe),formatting=self.c.config.reading.simplify_formatting,
+            budget=downloads.external and Options.bytes(downloads.images_mb) or 0}
         local function convert(fetch)return render(raw,stage,config,fetch)end
         local result
         if process then result=process("Preparing article",convert) else result=convert(request) end
@@ -210,7 +210,6 @@ function Files:save(raw,request,process)
             return self:fail(id,result.error)
         end
         omitted,streamDigest=result.omitted,result.digest
-        if media and result.budget then media.budget,media.remaining=result.budget,result.requests end
     end
     local target=self.root.."/"..name.."."..kind
     if self.checks.provider and not self.checks.provider(target) then
@@ -219,8 +218,11 @@ function Files:save(raw,request,process)
     end
     local hash=streamDigest or digest(stage)
     if not hash then return self:fail(id,"Could not verify file") end
-    if media and downloads.covers then
+    local coverPaused=false
+    if request and downloads.external and raw.image_url then
+        local media=require("kowise/media").new(request,coverLimit)
         local data,suffix=media:fetch(raw.image_url,true,safe-size(stage),process)
+        coverPaused=media.paused
         if data then
             local cover=self.root.."/"..name..".cover."..suffix
             if not size(cover) then
@@ -237,7 +239,7 @@ function Files:save(raw,request,process)
     self.db:query([[UPDATE files SET state='staged',bytes=?,digest=?,kind=?,target=?,media=? WHERE id=?]],
         size(stage),hash,kind,target,omitted,id)
     local ok,why=self:publish(id,true,process)
-    if media and media.paused then return ok,"Paused" end
+    if coverPaused then return ok,"Paused" end
     return ok,why
 end
 -- Freeze the preview's IDs and order. Explicit requests survive refreshes
@@ -350,36 +352,32 @@ function Files:verify(plan,worker,scope)
     return count,nil,checked
 end
 
--- Cleanup never follows titles, user-provided filenames
--- or extension globs. Only known, unchanged bodies can be removed.
-local eligible=[[f.state='ready' AND f.pinned=0 AND f.opened=0 AND f.digest IS NOT NULL
-    AND d.last_local IS NULL
+function Files:copyCount()
+    return self.db:one("SELECT count(*) AS n FROM files WHERE state IN ('ready','attention')").n
+end
+
+-- Manual removal has stricter checks. Rotation only discards a managed
+-- reading copy. Document metadata, sidecars and pending edits stay intact.
+local manualChecks=[[ AND f.opened=0 AND d.last_local IS NULL
     AND NOT EXISTS(SELECT 1 FROM changes WHERE id=d.id)
     AND NOT EXISTS(SELECT 1 FROM notebook WHERE parent=d.id)]]
 
-function Files:storage()
-    return self.db:one([[SELECT count(*) AS copies,coalesce(sum(f.bytes),0) AS bytes,
-        count(CASE WHEN ]]..eligible..[[ THEN 1 END) AS candidates,
-        coalesce(sum(CASE WHEN d.location='archive' THEN f.bytes END),0) AS archived
-        FROM files f JOIN documents d ON d.id=f.id WHERE f.state IN ('ready','attention')]])
-end
-function Files:cleanupPage(page,limit)
-    local n=self:storage().candidates
-    local pages=math.max(1,math.ceil(n/limit))
-    page=math.min(pages,page)
-    return self.db:query([[SELECT d.id,d.title,d.location,f.path,f.bytes,f.digest FROM files f
-        JOIN documents d ON d.id=f.id WHERE ]]..eligible..[[
-        ORDER BY (d.location='archive') DESC,f.bytes DESC,d.id LIMIT ? OFFSET ?]],limit,(page-1)*limit),page,pages
-end
-
-function Files:removable(id)
-    local r=self.db:one([[SELECT d.id,d.title,f.path,f.bytes,f.kind,f.digest,f.text_row FROM files f
-        JOIN documents d ON d.id=f.id WHERE d.id=? AND ]]..eligible,id)
+function Files:removable(id,rotate,process)
+    local query=[[SELECT d.id,d.title,f.path,f.bytes,f.kind,f.digest,f.text_row FROM files f
+        JOIN documents d ON d.id=f.id WHERE d.id=? AND f.state='ready'
+        AND f.pinned=0 AND f.digest IS NOT NULL]]
+    if not rotate then query=query..manualChecks end
+    local r=self.db:one(query,id)
     if not r or not r.path or not self.free() then return end
     local name,kind=r.path:match("/([%da-f]+)%.(%a+)$")
     if not name or #name~=32 or kind~=r.kind or r.path~=self.root.."/"..name.."."..kind
-        or not self.checks.protected or self.checks.protected(r.path) then return end
-    if size(r.path)~=r.bytes or digest(r.path)~=r.digest then return end
+        or not self.checks.protected or self.checks.protected(r.path,rotate) then return end
+    if size(r.path)~=r.bytes then return end
+    if process then
+        local result=process("Checking old download",function()return {digest=digest(r.path)}end)
+        if not result then return nil,"Paused" end
+        if result.digest~=r.digest or self.checks.protected(r.path,rotate) then return end
+    elseif digest(r.path)~=r.digest then return end
     return r
 end
 function Files:finishRemoval(r)
@@ -388,8 +386,11 @@ function Files:finishRemoval(r)
         if r.text_row and self.c:hasFTS() then
             self.db:query("DELETE FROM article_index WHERE rowid=?",r.text_row)
         end
-        self.db:query([[UPDATE files SET path=NULL,state='removed',text_row=NULL,bytes=NULL,digest=NULL,
-            priority=0,reason='Removed locally. Restore to download again.' WHERE id=? AND state='removing']],r.id)
+        -- Rotated copies may qualify again after a move or a limit change.
+        self.db:query([[UPDATE files SET path=NULL,text_row=NULL,bytes=NULL,digest=NULL,priority=0,
+            state=CASE WHEN reason='rotate' THEN 'idle' ELSE 'removed' END,
+            reason=CASE WHEN reason='rotate' THEN NULL ELSE 'Removed locally. Restore to download again.' END
+            WHERE id=? AND state='removing']],r.id)
     end)
 end
 function Files:recoverRemoval()
@@ -402,24 +403,46 @@ function Files:recoverRemoval()
             WHERE id=?]],r.id) end
     end
 end
-function Files:removeCopy(preview)
-    local r=self:removable(preview.id)
-    if not r or r.path~=preview.path or r.digest~=preview.digest then return false end
-    self.db:query("UPDATE files SET state='removing' WHERE id=? AND state='ready'",r.id)
+function Files:removeCopy(preview,rotate,process)
+    local r,err=self:removable(preview.id,rotate,process)
+    if not r or r.path~=preview.path or r.digest~=preview.digest then return false,err end
+    self.db:query([[UPDATE files SET state='removing',reason=?
+        WHERE id=? AND path=? AND digest=? AND state='ready' AND pinned=0]],
+        rotate and "rotate" or nil,r.id,r.path,r.digest)
     if self.db:one("SELECT changes() AS n").n~=1 then return false end
     if not os.remove(r.path) then
-        self.db:query("UPDATE files SET state='ready' WHERE id=?",r.id)
+        self.db:query("UPDATE files SET state='ready',reason=NULL WHERE id=?",r.id)
         return false
     end
     self:finishRemoval(r)
     return true
 end
 
+-- Consider an incoming replacement before saving only when space is tight.
+function Files:trim(process,incoming,keep,location)
+    local key=location=="archive" and "archived_count" or "recent_count"
+    for _,group in ipairs(Selection.groups) do
+        local count=self.c.config.downloads[group.key]
+        if count>0 and (not location or key==group.key) then
+            local rows=self.db:query([[SELECT d.id,f.path,f.digest FROM documents d LEFT JOIN files f ON f.id=d.id
+                WHERE d.id IN (SELECT id FROM files WHERE state='ready' UNION SELECT ?)
+                AND coalesce(f.pinned,0)=0 AND ]]..group.where..
+                " ORDER BY "..group.order.." LIMIT -1 OFFSET ?",incoming,count)
+            for _,r in ipairs(rows) do
+                if r.id~=incoming and r.id~=keep then
+                    local _,err=self:removeCopy(r,true,process)
+                    if err then return err end
+                end
+            end
+        end
+    end
+end
+
 local function indexText(path)
     local h=io.open(path,"rb")
     if not h then return false end
     local size_bytes=h:seek("end")
-    if not size_bytes or size_bytes>12*1024*1024 then h:close() return false end
+    if not size_bytes or size_bytes>Options.bytes(Options.limits.article_mb.max) then h:close() return false end
     h:seek("set",0)
     local html=h:read(size_bytes) or ""
     h:close()
