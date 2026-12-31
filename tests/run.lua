@@ -1,19 +1,5 @@
-local root = assert(os.getenv("KOREADER_ROOT"), "Set KOREADER_ROOT to the unzipped koreader/ directory")
-package.path = "./kowise.koplugin/?.lua;"..root.."/common/?.lua;"..root.."/?.lua;"..package.path
--- Use the host build of the same RapidJSON module bundled on Kindle.
-local app=os.getenv("KOREADER_APP") or "./.preview/KOReader.app"
-package.cpath=package.cpath..";"..app.."/Contents/koreader/common/?.so;/Applications/KOReader.app/Contents/koreader/common/?.so"
-local ffi = require("ffi")
--- Run the shipping KOReader binding against the desktop's native SQLite.
-ffi.cdef[[
-void free(void*);
-int mkstemps(char *, int);
-ssize_t write(int, const void *, size_t);
-int close(int);
-]]
-package.loaded["ffi/posix_h"] = true
-ffi.loadlib = function(lib) return ffi.load(lib) end
-
+package.path="./kowise.koplugin/?.lua;"..package.path
+local host=dofile("tests/host.lua")
 local transport=require("kowise/transport")
 local function unexpectedRequest(q)error("Unexpected request "..q.op)end
 local n = 0
@@ -26,6 +12,7 @@ local function profileDir()
     end
     return profile
 end
+package.loaded.datastorage.getFullDataDir=profileDir
 local function test(name, fn)
     io.write(name, " ... ")
     profile=nil
@@ -84,13 +71,10 @@ local function samplePDF()
 end
 local function pdfResponse(q,body)
     eq(q.op,"raw")
-    local h=assert(io.open(q.path,"wb"))
     body=body or samplePDF()
-    assert(h:write(body))
-    assert(h:close())
+    host.write(q.path,body)
     return {code=200,bytes=#body}
 end
-local display=dofile("tests/display.lua")
 local function widget(c,f,host)
     local h=host or {}
     h.hasToken=h.hasToken or function()return false end
@@ -99,44 +83,20 @@ local function widget(c,f,host)
     return require("kowise/browser"):new{catalog=c,files=f,host=h}
 end
 local function machine(c)
-    local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),
-        ui={menu={registerToMainMenu=function()end}}}
+    local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),ui=host.ui()}
     function h:notice(s)self.last=s end
     function h:confirm(_,fn)fn()end
     function h:token()return "test-token" end
     return h
 end
 
--- A fresh fake KOReader profile, with no network or device dependencies.
-local actions,fm={},{}
-package.loaded.dispatcher={registerAction=function(_,key,op)actions[key]=op end}
-package.loaded.datastorage={getFullDataDir=profileDir}
-package.loaded["libs/libkoreader-lfs"]={attributes=function()return "directory" end}
-package.loaded["ffi/util"]={df=function()return 1000000000,900000000 end,realpath=function(p)return p end,
-    fsyncOpenedFile=function()return true end,fsyncDirectory=function()return true end}
-package.loaded.util={makePath=function(p)
-    assert(p:match("^[%w%./_%-]+$"))
-    return os.execute("mkdir -p "..p)==0
-end}
-package.loaded["document/documentregistry"]={hasProvider=function()return true end}
-package.loaded["apps/filemanager/filemanagerutil"]={openFile=function(ui,file,callback)
-    callback()
-    ui.file=file
-end}
-package.loaded["apps/filemanager/filemanager"]=fm
-package.loaded["ui/network/manager"]={runWhenConnected=function(_,fn)fn()end}
-package.loaded["ui/trapper"]={
-    wrap=function(_,fn)fn()end,
-    dismissableRunInSubprocess=function(_,fn)return true,fn()end,
-}
-package.loaded.mime={b64=function()return "ZHVtbXk=" end}
-
 local helpers={
     transport=transport,
     firstChange=function(c)return c.db:one("SELECT * FROM changes ORDER BY at,id,field LIMIT 1")end,
     test=test,eq=eq,item=item,catalog=catalog,files=files,
-    sync=sync,listed=listed,widget=widget,display=display,pdfResponse=pdfResponse,
-    machine=machine,actions=actions,fm=fm,
+    sync=sync,listed=listed,widget=widget,display=host.display,pdfResponse=pdfResponse,
+    machine=machine,actions=host.actions,fm=host.fm,
+    read=host.read,write=host.write,ui=host.ui,withFailedSync=host.withFailedSync,
 }
 local suites={"settings","catalog","files","sync","library","feed","browser","reader","position","background","operations"}
 local selected=os.getenv("KOWISE_SUITE")

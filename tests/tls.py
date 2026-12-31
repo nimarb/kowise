@@ -31,8 +31,18 @@ methods.connect=function(self,ip,p)
     return connect(self,"127.0.0.1",tonumber(port))
 end
 socket.dns.toip=function(host)
-    assert(host=="readwise.io")
+    if case=="update" then
+        assert(host=="github.com" or host=="release-assets.githubusercontent.com")
+    else
+        assert(host=="readwise.io")
+    end
     return "1.2.3.4"
+end
+if case=="update" then
+    local transport=require("kowise/transport")
+    local boot=dofile(plugin.."/bootstrap.lua")
+    assert(transport.update(boot.limit,ca)=="signed\0bytes")
+    return
 end
 if case=="library" or case=="limited" then
     local ffi=require("ffi")
@@ -113,9 +123,14 @@ def openssl(*args):
 
 def check(temp, case, status, expected):
     host = "mismatch.invalid" if case == "wrong-name" else "readwise.io"
+    if case == "update":
+        host = "github.com"
     openssl("req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
             "-subj", "/CN=" + host, "-keyout", "peer.key", "-out", "peer.csr")
-    Path("ext").write_text(f"subjectAltName=DNS:{host}\nextendedKeyUsage=serverAuth\n")
+    san = f"DNS:{host}"
+    if case == "update":
+        san += ",DNS:release-assets.githubusercontent.com"
+    Path("ext").write_text(f"subjectAltName={san}\nextendedKeyUsage=serverAuth\n")
     if case == "expired":
         # openssl x509 on Ubuntu 24.04 lacks -not_before and -not_after.
         Path("index").touch()
@@ -194,10 +209,21 @@ commonName = supplied
                                     doc["html_content"] = "<p>A sample article.</p>"
                                 cursor = "do-not-read" if case == "limited" and i == 0 else None
                                 body = json.dumps(dict(results=[doc], nextPageCursor=cursor)).encode()
-                        reply = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\nConnection: close\r\n"
+                        code, location = status, "https://readwise.io/redirected"
+                        if case == "update":
+                            assert b"authorization:" not in captured[-1] and b"cookie:" not in captured[-1]
+                            if i == 0:
+                                assert captured[-1].startswith(b"get /nimarb/kowise/releases/latest/download/kowise.update ")
+                                location = "https://github.com/nimarb/kowise/releases/download/v1.3.0/kowise.update"
+                            elif i == 1:
+                                location = "https://release-assets.githubusercontent.com/file?signature=discard"
+                            else:
+                                assert captured[-1].startswith(b"get /file?signature=discard ")
+                                code, body = 200, b"signed\0bytes"
+                        reply = f"HTTP/1.1 {code} Test\r\nContent-Length: {len(body)}\r\nConnection: close\r\n"
                         reply += "Date: Fri, 18 Dec 2026 08:00:00 GMT\r\n"
-                        if status == 302:
-                            reply += "Location: https://readwise.io/redirected\r\n"
+                        if code == 302:
+                            reply += f"Location: {location}\r\n"
                         if case == "oversized-chunk":
                             # Reject the declared length before allocating or waiting for the payload.
                             peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n")
@@ -208,7 +234,8 @@ commonName = supplied
 
         def serve():
             try:
-                for i in range(12 if case in ("library", "limited") else 1):
+                requests = 12 if case in ("library", "limited") else 1
+                for i in range(3 if case == "update" else requests):
                     exchange(i)
             except Exception as error:
                 failures.append(error)
@@ -226,6 +253,8 @@ commonName = supplied
             assert not captured, "A rejected peer received HTTP data"
         elif case in ("library", "limited"):
             assert len(captured) == 12
+        elif case == "update":
+            assert len(captured) == 3
         elif case == "raw":
             assert len(captured) == 1 and b"authorization:" not in captured[0]
             assert b"get /pdf?x=1%2f2&token=example " in captured[0]
@@ -241,5 +270,5 @@ with tempfile.TemporaryDirectory() as d:
             "-nodes", "-subj", "/CN=Kowise test CA", "-addext", "basicConstraints=critical,CA:TRUE")
     for args in [("valid", 204, 204), ("wrong-name", 204, 0), ("expired", 204, 0),
                  ("untrusted", 204, 0), ("no-redirect", 302, 302), ("raw", 200, 200),
-                 ("oversized-chunk", 200, 0), ("library", 200, 200), ("limited", 200, 200)]:
+                 ("update", 302, 200), ("oversized-chunk", 200, 0), ("library", 200, 200), ("limited", 200, 200)]:
         check(Path.cwd(), *args)

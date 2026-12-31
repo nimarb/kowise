@@ -27,8 +27,5 @@ export PATH="$host:$PATH" LD_LIBRARY_PATH="$host/libs"
 export LUA_CPATH="$host/common/?.so;;" KOREADER_ROOT="$work/koreader"
 KOWISE_TLS=1 KOWISE_STRESS=1 sh tests/package.sh
 unzip -q dist/kowise.koplugin.zip -d "$work"
-if [[ -n "${RELEASE_TAG:-}" ]]; then
-    (cd "$work" && luajit -e 'assert("v"..dofile("kowise.koplugin/_meta.lua").version==os.getenv("RELEASE_TAG"),"Tag does not match packaged version")')
-fi
 cd "$host"
 luajit "$repo/tests/resize.lua" "$work" "$work"

@@ -119,8 +119,10 @@ test("requests bind credentials to Reader and verify TLS identity and media dest
         assert(not t.prepare({op="image",url="https://"..host.."/file"},"test"))
     end
     assert(not t.prepare({op="raw",url="https://cdn.example/"..string.rep("x",16384)},"test"))
-    local meta=dofile("kowise.koplugin/_meta.lua")
-    eq(t.prepare({op="list"},"test").headers["User-Agent"],"Kowise/"..meta.version)
+    for _,url in ipairs({"https://github.com/other/project","https://github.com.evil.example/path",
+        "https://github.com@evil.example/path","http://release-assets.githubusercontent.com/file"}) do
+        assert(not t.prepare({op="update",url=url},"secret"))
+    end
 end)
 
 test("notebook captures only managed highlights, retries cannot create a duplicate",function()

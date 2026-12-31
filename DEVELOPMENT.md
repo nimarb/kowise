@@ -2,7 +2,7 @@
 
 [User guide](README.md) | [Security](SECURITY.md) | [Releases](#releases)
 
-[main.lua](kowise.koplugin/main.lua) handles KOReader events and connects the active profile to the library. The [Lua modules](kowise.koplugin/kowise/) implement browsing, SQLite storage, transfers, article conversion and sync. The Kindle runs the Lua plugin inside KOReader. Development tools stay on your computer.
+[main.lua](kowise.koplugin/main.lua) selects the app at startup. [app.lua](kowise.koplugin/app.lua) handles KOReader events and connects the active profile to the library. The [Lua modules](kowise.koplugin/kowise/) implement browsing, SQLite storage, transfers, article conversion and sync. The Kindle runs the Lua plugin inside KOReader. Development tools stay on your computer.
 
 ## Build
 
@@ -24,16 +24,31 @@ Run commands from the repository root. Packaging needs Python 3.9+ and either `s
 
 ## Releases
 
+Everything runs on GitHub. No local signing command or secret input is needed.
+
 Every PR targeting `main` must pass **Test packaged plugin** against the latest base. Resolve review threads before merging. The repository has one maintainer, so a separate approving PR review is optional. Review changes to the workflow, build scripts and test harness before approving a fork run or merging a PR.
 
-1. Update the version in [the plugin metadata](kowise.koplugin/_meta.lua) and the [HTTP user agent](kowise.koplugin/kowise/transport.lua) in a PR. Let CI pass and merge it.
-2. Open [Actions → Test and release](https://github.com/nimarb/kowise/actions/workflows/ci.yml), choose **Run workflow**, select `main` and enter the exact tag, e.g. `v1.0.0`. Keep the tag uncreated.
-3. After the tests pass, check the commit and artifact in the run. Within seven days, `nimarb` can select **Review deployments**, choose **release** and **Approve and deploy**. Reject unexpected requests.
-4. Verify the ZIP and SHA-256 file on the [release page](https://github.com/nimarb/kowise/releases). Published assets are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). Ship corrections under a new version.
+1. Update the version in [the plugin metadata](kowise.koplugin/_meta.lua) in a PR. Let CI pass and merge it.
+2. Open [Actions → Test and release](https://github.com/nimarb/kowise/actions/workflows/ci.yml), choose **Run workflow** on `main`. The workflow takes the tag from the rebuilt payload, which uses the packaged `_meta.lua` version. For example, `1.2.0` becomes `v1.2.0`.
+3. Check the tag in the **Publish** job name, the commit and the artifact before approving. Within seven days, `nimarb` can select **Review deployments**, choose **release** and **Approve and deploy**. Reject unexpected requests.
+4. Verify the ZIP, SHA-256 file and `kowise.update` on the [release page](https://github.com/nimarb/kowise/releases). Published assets are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). Ship corrections under a new version.
 
-The [workflow](.github/workflows/ci.yml) tests the packaged code, checks the tag against its metadata and uploads the exact tested bytes. Only the approved job gets write access. It checks the checksum, merged PR and current `main` tip again. If `main` advances, start a new run. If publication fails after tag creation, retry only at the same commit and check for a leftover draft first.
+The [workflow](.github/workflows/ci.yml) tests the USB ZIP and app payload using a disposable test key. A second read-only runner checks out the same commit and runs only the packager. Both jobs hash the same list of SHA-256 checksums for the ZIP and payload. The second job uploads its build only if the fingerprints match. The approved signing job checks that fingerprint, the merged PR and the current `main` tip again. Only that job gets write access. If `main` advances, start a new run. If publication fails after tag creation, retry only at the same commit and check for a leftover draft first.
 
 The GitHub `release` [environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) must stay restricted to the `main` branch with `nimarb` as required reviewer and admin bypass disabled. Self-review is enabled so the sole maintainer can approve a manual run. These controls cover this workflow. Use it for every release and keep repository write access limited, since direct manual release creation is separate.
+
+The environment secret `KOWISE_UPDATE_KEY` contains the base64-encoded PKCS#8 DER Ed25519 private key. The local `.env-sec` backup is an unencrypted owner-only file. Keep it private, outside commits, logs, artifacts and synced folders. Never run untrusted code in a checkout with the backup present. The repository contains only the 32-byte public key as hex in `kowise.koplugin/update.pub`. Only the signing step receives the secret. It signs the payload through OpenSSL, verifies against the public key in the tested ZIP, and creates the signed asset. The privileged job does not check out the repo or execute the app. Review changes to **all workflows** before approving a deployment. Any approved workflow targeting this environment could use the key.
+
+### Update format and compatibility
+
+[The packager](scripts/package.py) builds `kowise.payload` from the ZIP. The release job prepends a 64-byte Ed25519 signature. The signed file is limited to 1 MiB. The payload starts with the stable channel, loader format 1, catalog schema 3, minimum KOReader version and release tag. The Lua source that follows returns the [updater](kowise.koplugin/updater.lua) and a function that starts the app. Only the chosen app registers modules in `package.preload`.
+
+1. [The bootstrap](kowise.koplugin/bootstrap.lua) reads `update.current`. A fresh ZIP contains the marker `base` and runs the bundled files. After an update, this file holds the signed release. The bootstrap verifies it before compiling any Lua.
+2. The installed updater checks the download against the installed version. **Install** writes the approved bytes to `update.pending` through a temporary file.
+3. On restart, the installed updater renames `update.pending` to `update.starting`, flushes the directory and verifies the file again. It then starts the new app with its own updater.
+4. After initialization, the new updater checks the file digest and renames `update.starting` to `update.current`. A crash before this rename leaves the previous version selected. Startup ignores leftover `update.starting` files.
+
+Users may skip releases. Keep settings, catalog data, pending transfers and unsynced edits compatible. Review the packager and workflow checks before changing the schema. Changes to `main.lua`, `bootstrap.lua`, `update.pub` or the static `_meta.lua` require a manual install. The KOWise menu shows the running version from the signed header after an update.
 
 ## Mac preview
 
@@ -55,7 +70,7 @@ The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile.
 
 Test what a setting changes, such as whether Airplane mode blocks requests. Exercise current behavior directly through the catalog, operations or action callbacks. Skip compatibility, migration, default-value and simple save-and-reload tests. Check layout, labels and typography in the [Mac preview](#mac-preview).
 
-On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. Set `RELEASE_TAG=v1.0.0` to check the packaged version too.
+On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. The signed update test checks the payload version against the packaged metadata.
 
 ### Other hosts
 
@@ -82,7 +97,9 @@ python3 tests/tls.py
 KOWISE_TLS=1 KOWISE_STRESS=1 sh tests/package.sh
 ```
 
-[The TLS tests](tests/tls.py) use a temporary certificate authority, dummy credentials and a loopback server. They check authentication, certificate trust, expiration, hostnames, blocked redirects and binary downloads without authorization headers. Full and limited sync cases download an article, restart with pending archive and progress edits, verify both updates separately and pull a later reading position. The last command also runs these checks against the packaged plugin.
+[The TLS tests](tests/tls.py) use a temporary certificate authority, dummy credentials and a loopback server. They check authentication, certificate trust, expiration, hostnames, blocked redirects and binary downloads without authorization headers. Full and limited sync cases download an article, restart with pending archive and progress edits, verify both updates separately and pull a later reading position. The last command also runs these checks against the packaged plugin, including the GitHub redirect chain.
+
+[Signed update tests](tests/update.py) use a disposable key and the desktop KOReader LibreSSL build. They exercise [updater replacement](tests/update.lua), failed writes, interrupted startup, suspend, tampering and rejection of older or incompatible releases.
 
 ### Native image codecs
 
