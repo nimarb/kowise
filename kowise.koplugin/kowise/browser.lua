@@ -610,6 +610,11 @@ function Browser:tags(target)
     local tags,page,pages
     if target then
         tags,page,pages=self.catalog:tagSuggestions(d and d.id,query,self.sheet_page,self.capacity)
+        if query and #tags==0 then
+            rows[1]=row("Create tag "..query,nil,function()
+                if picker then picker.choose(query) else self:toggle(d,query) end
+            end)
+        end
     else
         tags,page,pages=self.catalog:tags(self.view,query,self.sheet_page,self.capacity)
     end
