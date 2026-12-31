@@ -70,7 +70,7 @@ The launcher rebuilds the ZIP and extracts it into an isolated KOReader profile.
 
 Test what a setting changes, such as whether Airplane mode blocks requests. Exercise current behavior directly through the catalog, operations or action callbacks. Skip compatibility, migration, default-value and simple save-and-reload tests. Check layout, labels and typography in the [Mac preview](#mac-preview).
 
-On Ubuntu 24.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. The signed update test checks the payload version against the packaged metadata.
+On Ubuntu 26.04 x86-64, run `bash scripts/ci.sh` to reproduce CI. It uses Bash, curl, tar, xz, unzip, sha256sum, Python 3 and OpenSSL. The script verifies pinned SHA-256 digests for KOReader Kindle and Linux v2026.07.1 before extraction. It runs the packaged tests, catalog stress case, loopback TLS and sync tests, and native image checks. The signed update test checks the payload version against the packaged metadata.
 
 ### Other hosts
 

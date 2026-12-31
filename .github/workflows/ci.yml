@@ -13,7 +13,7 @@ permissions:
 jobs:
   test:
     name: Test packaged plugin
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
       fingerprint: ${{ steps.package.outputs.fingerprint }}
@@ -37,7 +37,7 @@ jobs:
     name: Rebuild the release from the same commit
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.package.outputs.tag }}
@@ -76,7 +76,7 @@ jobs:
     name: Publish ${{ needs.rebuild.outputs.tag }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: rebuild
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     concurrency: release
     environment: release
