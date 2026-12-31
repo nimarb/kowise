@@ -182,6 +182,25 @@ test("request budget survives restart, observes server cooldown, closes DB befor
     c:close()
 end)
 
+test("a throttled read waits for Reader and retries the same page only once",function()
+    local c=catalog(os.getenv("KOWISE_TMPDIR").."/retry.db")
+    local now,waits=1000,{}
+    local function run(q,wait)
+        eq(q.cursor,"same")
+        waits[#waits+1]=wait
+        now=now+wait
+        if #waits==2 then return listed({item("ok")}) end
+        return {code=429,retry=10}
+    end
+    local request=require("kowise/runner").new(c,run,function()return now end)
+    eq(request({op="list",cursor="same"}).data.results[1].id,"ok")
+    eq(c:state("read_times")[2],1010)
+    eq(request({op="list",cursor="same"}).code,429)
+    eq(table.concat(waits,","),"0,10,0,10")
+    eq(c:state("cooldown"),1030)
+    c:close()
+end)
+
 test("malformed metadata never advances an inventory watermark, calendar values are validated",function()
     local c=catalog()
     local last={boundary="2026-01-01T10:00:00Z",time=100,audit=os.time()}

@@ -86,15 +86,18 @@ function Sync:pullSection(options,section)
         if prev and prev.audit and os.time()-prev.audit>604800 then after=nil end
         scan={section=section,after=after or nil,count=0,seen={}}
     end
-    -- Reader can interleave arbitrary numbers of Feed items and annotations.
-    -- Bound work even when none of the first pages contain library articles.
-    local pageBudget=math.ceil(cap/100)+3+(cap>0 and #scan.streams-1 or 0)
+    local stalled=0
     repeat
         local stream,quota=scan,100
         if cap>0 then stream,quota,scan.turn,scan.round=Sources.nextPage(scan) end
         stream.seen=stream.seen or {}
+        -- Mixed pages include Feed and annotations. Shrinking the request to
+        -- the missing article count can turn the last few slots into many
+        -- requests. ingestWindow saves the unused tail for the next batch.
+        local size=quota+(stream.skip or 0)
+        if cap>0 and not stream.location then size=cap end
         local response=self.request({op="list",cursor=stream.cursor,after=scan.after,location=stream.location,
-            page_size=math.min(100,quota+(stream.skip or 0)),
+            page_size=math.min(100,size),
             completed=scan.count,total=cap,
             label=cap>0 and ("Loading "..section..": "..scan.count.." / "..cap)
                 or ("Updating library: "..scan.count.." received")})
@@ -123,9 +126,11 @@ function Sync:pullSection(options,section)
             c:saveState("paused_job",plan)
         end
         if cap>0 then
+            local before=scan.count
             c:ingestWindow(data.results,scan,stream,quota,nextPage)
-            pageBudget=pageBudget-1
-            if pageBudget==0 and not scan.complete then
+            -- Bound a run of irrelevant pages, not a productive sync.
+            stalled=scan.count==before and stalled+1 or 0
+            if stalled>=4 and not scan.complete then
                 return nil,("Loaded %d of %d. Tap Resume to continue."):format(scan.count,cap)
             end
         else

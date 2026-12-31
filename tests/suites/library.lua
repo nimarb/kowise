@@ -12,17 +12,15 @@ test("library preview limit is a real API ceiling across pages with duplicate it
         eq(q.op,"list")
         local url=require("kowise/transport").prepare(q,"test").url
         local requested=tonumber(url:match("limit=(%d+)"))
+        eq(requested,3)
         if calls==1 then
-            eq(requested,3)
             return listed({item("a"),item("feed",{location="feed"}),{id="h",category="highlight",parent_id="a"}},"b")
         elseif calls==2 then
-            eq(requested,2)
             eq(q.cursor,"b")
             return listed({item("a"),item("b",{location="archive"})},"c")
         end
         eq(calls,3)
         eq(q.cursor,"c")
-        eq(requested,1)
         return listed({item("c",{location="later"}),item("overflow")},"many-more")
     end)
     eq(outcome.error,nil)
@@ -112,7 +110,44 @@ test("a refresh rotates the oldest download within one metadata page",function()
     c:close()
 end)
 
-test("Feed-heavy pages pause within a fixed budget and resume from disk without a full-library watermark",function()
+test("one sync fills both preview lists across mixed pages and keeps the unused tail for the next batch",function()
+    local path=os.getenv("KOWISE_TMPDIR").."/mixed-pages.db"
+    local c=catalog(path)
+    c.config:set("downloads","selection","manual")
+    c.config:set("library","preview_limit",100)
+    local calls={}
+    helpers.transport.fetch=function(q)
+        if q.op=="tags" then return listed({}) end
+        eq(q.op,"list")
+        local page=tonumber(q.cursor) or 1
+        local rows={}
+        calls[#calls+1]=q.location or tostring(page)
+        for i=1,q.page_size do
+            local location=q.location or (i<=22 and "new" or "feed")
+            rows[i]=item(location..page.."-"..i,{location=location})
+        end
+        return listed(rows,page<5 and tostring(page+1) or nil)
+    end
+    local h=helpers.machine(c)
+    h:start(nil,"sync")
+    assert(h.transferResult.complete,h.transferResult.text)
+    eq(c:state("paused_job"),nil)
+    eq(table.concat(calls,","),"1,2,3,4,5,feed")
+    eq(c:page({location="all"}).count,100)
+    eq(c:page({location="feed"}).count,100)
+    eq(c:detail("new5-13"),nil)
+    c:close()
+    c=catalog(path)
+    helpers.machine(c):start(nil,"load_next")
+    eq(table.concat(calls,","),"1,2,3,4,5,feed,5")
+    eq(c:page({location="all"}).count,10)
+    eq(c:page({location="feed"}).count,100)
+    assert(c:detail("new5-13"))
+    assert(not c:batchState().more)
+    c:close()
+end)
+
+test("pages without any library items pause within a fixed budget and resume from disk",function()
     local path=os.getenv("KOWISE_TMPDIR").."/feed-skip.db"
     local c=catalog(path)
     c.config:set("library","locations",{"inbox","later","archive","shortlist"})
