@@ -101,20 +101,7 @@ function Settings:save(data)
         local raw=assert(require("rapidjson").encode(data,{pretty=true,sort_keys=true})).."\n"
         local util=require("ffi/util")
         assert(#raw<=limit,"Kowise settings too large")
-        -- Exclusive creation with mode 0600 where supported. Never follow a
-        -- pre-existing temporary link or reopen the file by name to write.
-        local ffi=require("ffi")
-        require("ffi/posix_h")
-        local template=self.path..".tmp.XXXXXX"
-        local buf=ffi.new("char[?]",#template+1,template)
-        local fd=ffi.C.mkstemps(buf,0)
-        assert(fd>=0,"Could not create temporary settings")
-        local tmp=ffi.string(buf)
-        local ok=ffi.C.write(fd,raw,#raw)==#raw and util.fsyncOpenedFile(fd,true)
-        if ffi.C.close(fd)~=0 or not ok or not os.rename(tmp,self.path) then
-            os.remove(tmp)
-            error("Could not save Kowise settings")
-        end
+        require("kowise/atomic")(self.path,raw)
         util.fsyncDirectory(self.path)
         self.raw=raw
     end

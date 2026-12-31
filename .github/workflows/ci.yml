@@ -6,11 +6,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag matching the plugin version (e.g. v1.0.0)
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -18,74 +13,122 @@ permissions:
 jobs:
   test:
     name: Test packaged plugin
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-      checksum: ${{ steps.package.outputs.checksum }}
+      fingerprint: ${{ steps.package.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build and test the ZIP on KOReader
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
         run: bash scripts/ci.sh
-      - name: Check release version
+      - name: Fingerprint the tested release
         id: package
         if: github.event_name == 'workflow_dispatch'
-        env:
-          TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Run releases from main'; exit 1; }
-          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a tag like v1.0.0'; exit 1; }
           cd dist
-          echo "checksum=$(sha256sum kowise.koplugin.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Store tested package
+          fingerprint=$(sha256sum kowise.koplugin.zip kowise.payload | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+  rebuild:
+    name: Rebuild the release from the same commit
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      fingerprint: ${{ steps.package.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Match the clean build to the tested bytes
+        id: package
+        shell: bash
+        env:
+          TESTED: ${{ needs.test.outputs.fingerprint }}
+        run: |
+          python3 -I scripts/package.py
+          cd dist
+          fingerprint=$(sha256sum kowise.koplugin.zip kowise.payload | sha256sum | cut -d ' ' -f1)
+          [[ "$fingerprint" == "$TESTED" ]] || { echo '::error::Clean rebuild differs from tested artifacts'; exit 1; }
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          header=$(head -n 1 kowise.payload)
+          echo "tag=${header##* }" >> "$GITHUB_OUTPUT"
+      - name: Store independently rebuilt package
         id: upload
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kowise-${{ github.run_attempt }}
           path: |
             dist/kowise.koplugin.zip
-            dist/kowise.koplugin.zip.sha256
+            dist/kowise.payload
           if-no-files-found: error
           retention-days: 7
 
   release:
-    name: Publish ${{ inputs.tag }}
+    name: Publish ${{ needs.rebuild.outputs.tag }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: test
-    runs-on: ubuntu-24.04
+    needs: rebuild
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     concurrency: release
     environment: release
+    env:
+      TAG: ${{ needs.rebuild.outputs.tag }}
     permissions:
       contents: write
       pull-requests: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.test.outputs.artifact }}
+          artifact-ids: ${{ needs.rebuild.outputs.artifact }}
           merge-multiple: true
           digest-mismatch: error
+      - name: Check tested artifacts and merged main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED: ${{ needs.rebuild.outputs.fingerprint }}
+        run: |
+          fingerprint=$(sha256sum kowise.koplugin.zip kowise.payload | sha256sum | cut -d ' ' -f1)
+          [[ "$fingerprint" == "$EXPECTED" ]] || { echo '::error::Release files differ from clean rebuild'; exit 1; }
+          sha256sum kowise.koplugin.zip > kowise.koplugin.zip.sha256
+          api="repos/$GH_REPO"
+          gh api "$api/commits/$GITHUB_SHA/pulls" |
+            jq -e 'any(.[]; .merged_at and .base.ref == "main" and .base.repo.full_name == env.GH_REPO and .merge_commit_sha == env.GITHUB_SHA)'
+          [[ "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || { echo '::error::main has advanced. Start a new release run'; exit 1; }
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a tag like v1.0.0'; exit 1; }
+          [[ "$(head -n 1 kowise.payload)" == "KOWISE stable 1 3 202607010000 $TAG" ]] || { echo '::error::Update header does not match release'; exit 1; }
+          pin=$(unzip -p kowise.koplugin.zip kowise.koplugin/update.pub)
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::Invalid public key'; exit 1; }
+          printf '302a300506032b6570032100%s' "$pin" | xxd -r -p > public.der
+      - name: Sign the tested update
+        shell: bash
+        env:
+          KOWISE_UPDATE_KEY: ${{ secrets.KOWISE_UPDATE_KEY }}
+        run: |
+          key=${KOWISE_UPDATE_KEY:?Missing release environment key}
+          unset KOWISE_UPDATE_KEY
+          printf '%s' "$key" | base64 --decode |
+            openssl pkeyutl -sign -rawin -inkey /dev/stdin -keyform DER -in kowise.payload -out signature
+          unset key
+          openssl pkeyutl -verify -rawin -pubin -inkey public.der -keyform DER -in kowise.payload -sigfile signature
+          cat signature kowise.payload > kowise.update
       - name: Publish the tested main commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
-          CHECKSUM: ${{ needs.test.outputs.checksum }}
         run: |
-          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::Missing or invalid package checksum'; exit 1; }
-          [[ "$(sha256sum kowise.koplugin.zip)" == "$CHECKSUM  kowise.koplugin.zip" ]] || { echo '::error::ZIP differs from the tested package'; exit 1; }
-          [[ "$(cat kowise.koplugin.zip.sha256)" == "$CHECKSUM  kowise.koplugin.zip" ]] || { echo '::error::Invalid checksum file'; exit 1; }
           api="repos/$GH_REPO"
-          gh api "$api/commits/$GITHUB_SHA/pulls" |
-            jq -e 'any(.[]; .merged_at and .base.ref == "main" and .base.repo.full_name == env.GH_REPO and .merge_commit_sha == env.GITHUB_SHA)'
-          [[ "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || { echo '::error::main has advanced. Start a new release run'; exit 1; }
           # Create the tag atomically. Allow retry after an interrupted upload only at this SHA.
           refs=$(gh api "$api/git/matching-refs/tags/$TAG")
           existing=$(jq -r '.[] | select(.ref == "refs/tags/" + env.TAG) | .object.sha' <<< "$refs")
@@ -95,4 +138,4 @@ jobs:
             [[ "$existing" == "$GITHUB_SHA" ]] || { echo '::error::Tag already points to a different commit'; exit 1; }
           fi
           gh release create "$TAG" --verify-tag --title "KOWise $TAG" --generate-notes \
-            kowise.koplugin.zip kowise.koplugin.zip.sha256
+            kowise.koplugin.zip kowise.koplugin.zip.sha256 kowise.update

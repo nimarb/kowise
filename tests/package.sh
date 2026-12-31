@@ -5,6 +5,7 @@ KOREADER_ROOT=$(cd "$KOREADER_ROOT" && pwd)
 export KOREADER_ROOT
 export KOREADER_APP="${KOREADER_APP:-$PWD/.preview/KOReader.app}"
 ./build.sh
+payload="$PWD/dist/kowise.payload"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 unzip -q dist/kowise.koplugin.zip -d "$scratch"
@@ -21,4 +22,5 @@ if [ "${KOWISE_TLS:-0}" = 1 ]; then
         export LUA_CPATH="${LUA_CPATH:-$KOREADER_APP/Contents/koreader/common/?.so;;}"
     fi
     python3 tests/tls.py
+    python3 tests/update.py "$payload"
 fi

@@ -16,10 +16,15 @@ In KOWise, you can browse, read, save offline, tag, highlight etc. your articles
 3. Before opening Kowise for the first time, [paste your Readwise access token](https://readwise.io/access_token) into the `kowise.json` on the device. Keep the quotes. You can also enter it later in Kowise.
 4. Eject the Kindle and start KOReader. Open **Kowise → Open library**. If Kowise is missing, enable it in plugin management and restart KOReader.
 
+## Updating
+
+From KOReader’s file manager, tap **Kowise → Check for updates**. Choose **Install**, then restart KOReader now or later. This updates both KOWise and its updater. No Kindle reboot or Readwise sign-in required.
+
+If KOReader crashes while starting an update, restart it again to load the previous version. See [recovery instructions](SECURITY.md#recovery) if KOWise asks you to reinstall.
 
 ## Development
 
-From the repository root, run `./build.sh` with Python 3.9+ and either `shasum` or `sha256sum` installed. It creates and verifies `dist/kowise.koplugin.zip`. Only KOReader and the extracted plugin are needed on the Kindle.
+From the repository root, run `./build.sh` with Python 3.9+ and either `shasum` or `sha256sum` installed. It creates and verifies `dist/kowise.koplugin.zip`. The unsigned `dist/kowise.payload` is for release automation only. Only KOReader and the extracted plugin are needed on the Kindle.
 
 ### Mac preview
 

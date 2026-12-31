@@ -24,7 +24,7 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
     local module=dofile("kowise.koplugin/main.lua")
     function module:token()return "offline-test" end
     local function boot()
-        local h=module:new{ui={menu={registerToMainMenu=function()end}},catalog=c,files=f}
+        local h=module:new{ui=helpers.ui(),catalog=c,files=f}
         h.browser=widget(c,f,h)
         return h
     end

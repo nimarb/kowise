@@ -178,9 +178,7 @@ test("Markdown backup is local, repeatable and contains only document notes and 
     h:start(nil,"export")
     local path=c:state("last_export")
     assert(path:match("%.md$"))
-    local file=assert(io.open(path,"rb"))
-    local body=file:read("*a")
-    file:close()
+    local body=helpers.read(path)
     for _,text in ipairs({"Title of book","local draft","My quote","first\n> second"}) do assert(body:find(text,1,true)) end
     for _,text in ipairs({"Another person's passage","test-token",h.files.root,"![","<img"}) do
         assert(not body:find(text,1,true))

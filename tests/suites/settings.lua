@@ -3,17 +3,7 @@ local test,eq=helpers.test,helpers.eq
 local Settings=require("kowise/settings")
 local Catalog=require("kowise/catalog")
 local path=os.getenv("KOWISE_TMPDIR").."/portable.json"
-local function write(raw,name)
-    local file=assert(io.open(name or path,"wb"))
-    assert(file:write(raw))
-    assert(file:close())
-end
-local function read(name)
-    local file=assert(io.open(name or path,"rb"))
-    local raw=file:read("*a")
-    file:close()
-    return raw
-end
+local read,write=helpers.read,helpers.write
 
 local starterPath=os.getenv("KOWISE_STARTER")
 local template=starterPath and read(starterPath) or '{"token":"YOUR_READWISE_ACCESS_TOKEN"}'
@@ -31,28 +21,28 @@ test("first use moves the prefilled plugin config once and reinstalls keep the s
     eq(packaged.token,"YOUR_READWISE_ACCESS_TOKEN")
     for key in pairs(packaged) do eq(key,"token") end
     local example=read("kowise.json.example")
-    write("\239\187\191"..example:gsub("YOUR_READWISE_ACCESS_TOKEN","from-pc"),starter)
+    write(starter,"\239\187\191"..example:gsub("YOUR_READWISE_ACCESS_TOKEN","from-pc"))
     local cfg=boot()
     eq(cfg.token,"from-pc")
     eq(io.open(starter,"rb"),nil)
     cfg:set("library","compact",true)
     local before=read(saved)
-    write(template,starter)
+    write(starter,template)
     cfg=boot()
     eq(cfg.token,"from-pc")
     eq(read(saved),before)
-    write("{",saved)
+    write(saved,"{")
     assert(boot().invalid)
     eq(read(saved),"{")
     eq(read(starter),template)
     assert(os.remove(saved))
 
-    write("{",starter)
+    write(starter,"{")
     cfg=boot()
     assert(cfg.invalid and not cfg.token)
     eq(read(starter),"{")
     eq(io.open(saved,"rb"),nil)
-    write('{"token":"from-pc"}',starter)
+    write(starter,'{"token":"from-pc"}')
     cfg=Settings.open(saved.."/missing/kowise.json",starter)
     assert(cfg.invalid and not cfg.token)
     eq(read(starter),'{"token":"from-pc"}')
@@ -60,7 +50,7 @@ test("first use moves the prefilled plugin config once and reinstalls keep the s
 end)
 
 test("only explicit choices travel with JSON, and switching tokens resets uploads",function()
-    write([[{"token":"pc-test","downloads":{"external":false},
+    write(path,[[{"token":"pc-test","downloads":{"external":false},
         "sync":{"airplane_mode":true,"local_changes":true,"reading_position":true}}]])
     local cfg=Settings.open(path)
     local c=Catalog.open(":memory:",false,cfg)
@@ -68,10 +58,10 @@ test("only explicit choices travel with JSON, and switching tokens resets upload
     cfg:saveTabs({{name="Weekends",location="new",tag="walk",query="field",sort="title",
         reverse=true,ready=true,anchor="private",page=4,size=5,tab="Inbox"}})
     eq(#c.db:query("SELECT key FROM device_state"),0)
-    local raw=read()
+    local raw=read(path)
     assert(not raw:find("private",1,true))
     c:saveState("last_sync",{cursor="private-cursor"})
-    eq(read(),raw)
+    eq(read(path),raw)
     c:close()
     cfg=Settings.open(path)
     local view=cfg.library.saved_views.Weekend
@@ -96,13 +86,13 @@ test("invalid files stay untouched and invalid limits and upload flags fall back
     local oversized='{"token":"test","sync":{"local_changes":true}}'..string.rep(" ",1024*1024)
     for _,raw in ipairs({oversized,"","[]","null","return {token='test'}",'{"token":',
             '{"sync":{"local_changes":true}}\0garbage','{"sync":{"local_changes":true "airplane_mode":false}}'}) do
-        write(raw)
+        write(path,raw)
         local cfg=Settings.open(path)
         assert(cfg.invalid and not cfg.token and not cfg.sync.local_changes)
         assert(not pcall(cfg.set,cfg,"library","compact",true))
-        eq(read(),raw)
+        eq(read(path),raw)
     end
-    write([[{"library":{"preview_limit":-1,"locations":["unknown"]},"downloads":{"article_mb":999},
+    write(path,[[{"library":{"preview_limit":-1,"locations":["unknown"]},"downloads":{"article_mb":999},
         "sync":{"local_changes":"true","reading_position":null}}]])
     local cfg=Settings.open(path)
     local Options=require("kowise/options")
@@ -111,7 +101,7 @@ test("invalid files stay untouched and invalid limits and upload flags fall back
     assert(not cfg.sync.local_changes and not cfg.sync.reading_position)
     for _,bad in ipairs({'[]','[null]','[{"name":"Bad","location":"invalid"}]',
         '[{"name":"Same","location":"all"},{"name":"Same","location":"later"}]'}) do
-        write('{"library":{"tabs":'..bad..'}}')
+        write(path,'{"library":{"tabs":'..bad..'}}')
         cfg=Settings.open(path)
         assert(not cfg.customTabs)
     end
@@ -119,19 +109,16 @@ end)
 
 test("a failed save or a newer PC edit preserves the original settings",function()
     local original='{"token":"before"}'
-    write(original)
+    write(path,original)
     local cfg=Settings.open(path)
-    local util=require("ffi/util")
-    local fsync=util.fsyncOpenedFile
-    util.fsyncOpenedFile=function()return false end
-    local ok=pcall(cfg.setToken,cfg,"after")
-    util.fsyncOpenedFile=fsync
-    assert(not ok)
-    write("keep",path..".tmp")
+    helpers.withFailedSync(function()
+        assert(not pcall(cfg.setToken,cfg,"after"))
+    end)
+    write(path..".tmp","keep")
     assert(not pcall(cfg.set,cfg,"reading","finish_tag",string.rep("a",1024*1024)))
     eq(cfg.token,"before")
-    eq(read(),original)
-    write('{"token":"edited"}')
+    eq(read(path),original)
+    write(path,'{"token":"edited"}')
     assert(not pcall(cfg.set,cfg,"library","large_text",true))
     cfg=Settings.open(path)
     eq(cfg.token,"edited")

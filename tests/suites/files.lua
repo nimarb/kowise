@@ -1,13 +1,7 @@
 local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local sync,listed,pdfResponse=helpers.sync,helpers.listed,helpers.pdfResponse
-
-local function read(path)
-    local file=assert(io.open(path,"rb"))
-    local bytes=file:read("*a")
-    file:close()
-    return bytes
-end
+local read,write=helpers.read,helpers.write
 
 test("only safe article content becomes readable and archive keeps the original bytes",function()
     local c=catalog()
@@ -120,9 +114,7 @@ test("large inline pictures and covers shrink in workers",function()
     local row=c:detail(d.id)
     eq(row.media,0)
     assert(row.cover:match("%.cover%.jpg$"))
-    local html=assert(io.open(f:readable(d.id),"rb"))
-    assert(html:read("*a"):find("data:image/jpeg;base64,",1,true))
-    html:close()
+    assert(read(f:readable(d.id)):find("data:image/jpeg;base64,",1,true))
     eq(f:usage(),row.bytes+#"smaller jpeg")
     c:close()
 end)
@@ -163,17 +155,13 @@ test("recovery cleans only recorded Kowise partials and finishes a committed sta
     local d=item("half",{category="pdf",raw_source_url="https://invalid.test/pdf"})
     c:ingest({d,item("safe"),item("full",{category="pdf"})})
     local function interrupted(q)
-        local fh=assert(io.open(q.path,"wb"))
-        fh:write("%PDF-1.6")
-        fh:close()
+        write(q.path,"%PDF-1.6")
         return {code=0,reason="Paused"}
     end
     f:save(d,interrupted)
     local partial=c.db:one("SELECT staging FROM files WHERE id='half'").staging
     local other=f.root.."/other.part"
-    local fh=assert(io.open(other,"wb"))
-    fh:write("unknown")
-    fh:close()
+    write(other,"unknown")
     c.db:query("INSERT INTO files(id,state,staging) VALUES('safe','fetching',?)",other)
     local full=item("full",{category="pdf",html_content="failed PDF"})
     assert(not f:save(full))
@@ -269,9 +257,7 @@ test("local removal rechecks protections and releases only unmodified covers",fu
     f:pin("pinned",true)
     c:edit("notes","notes","State")
     c:capture(f:readable("active"),nil,0.2)
-    local h=assert(io.open(f:readable("changed"),"wb"))
-    h:write("Changed")
-    h:close()
+    write(f:readable("changed"),"Changed")
     sidecar[f:readable("sidecar")]=true
     for _,id in ipairs({"pinned","notes","active","changed","sidecar"}) do
         assert(not f:removable(id),id)
@@ -296,9 +282,7 @@ test("local removal rechecks protections and releases only unmodified covers",fu
     assert(f:save(d,dl))
     local current=c:detail(d.id).cover
     assert(current~=old)
-    local cover=assert(io.open(current,"wb"))
-    cover:write("changed")
-    cover:close()
+    write(current,"changed")
     assert(f:removeCopy(f:removable(d.id)))
     assert(io.open(current,"rb")):close()
     eq(c:detail(d.id).cover,nil)
@@ -374,9 +358,7 @@ test("inline images have a separate budget and skipped images preserve article t
     assert(row.cover)
     eq(row.media,2)
     eq(f:counts("active").partial,1)
-    local file=assert(io.open(f:readable("photos")))
-    local text=file:read("*a")
-    file:close()
+    local text=read(f:readable("photos"))
     eq(select(2,text:gsub("data:image/png;base64,ZHVtbXk=","")),2)
     assert(text:find("[Alt]",1,true) and text:find("Article body",1,true))
     c:close()

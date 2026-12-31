@@ -4,6 +4,7 @@
 # Readwise credentials and local KOReader data
 .env
 .env.*
+.env-sec
 !.env.example
 readwise_api.key
 private_notes/

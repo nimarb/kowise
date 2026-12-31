@@ -200,7 +200,7 @@ test("offline mode blocks sync and switching profiles preserves each library acr
     local network=package.loaded["ui/network/manager"]
     local factory=dofile("kowise.koplugin/main.lua")
     local function boot(module)
-        local w=module:new{ui={menu={registerToMainMenu=function()end}}}
+        local w=module:new{ui=helpers.ui()}
         function w:notice(s) self.last=s end
         function w:confirm(_,fn) fn() end
         w:onOpenKowise()
@@ -352,8 +352,10 @@ test("KOReader plugin loader wraps the packaged module and dispatches OpenKowise
     end
     local plugins=loader:loadPlugins()
     eq(plugins[1].is_doc_only,false)
-    local ok,host=loader:createPluginInstance(plugins[1],{ui={menu={registerToMainMenu=function()end}}})
+    local ok,host=loader:createPluginInstance(plugins[1],{ui=helpers.ui()})
     assert(ok)
+    eq(host.version,dofile("kowise.koplugin/_meta.lua").version)
+    eq(helpers.transport.prepare({op="list"},"test").headers["User-Agent"],"Kowise/"..host.version)
     local Event=require("ui/event")
     assert(host:handleEvent(Event:new("OpenKowise")))
     assert(host.browser)
@@ -368,7 +370,7 @@ end)
 test("Continue reading, notebook jumps and auto-archive use native KOReader state",function()
     local module=dofile("kowise.koplugin/main.lua")
     local function boot()
-        local h=module:new{ui={menu={registerToMainMenu=function()end}}}
+        local h=module:new{ui=helpers.ui()}
         function h:notice(t)self.last=t end
         function h:confirm(_,fn)fn()end
         h:connect()
@@ -476,7 +478,7 @@ end)
 
 test("Archive and next keeps the active article when a move is sending or in review",function()
     local c=catalog()
-    local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),ui={menu={registerToMainMenu=function()end}}}
+    local h=dofile("kowise.koplugin/main.lua"):new{catalog=c,files=files(c),ui=helpers.ui()}
     function h:notice(text)self.last=text end
     function h:open()error("Opened another article during a conflict")end
     local d=item("active-conflict",{html_content="Hello"})

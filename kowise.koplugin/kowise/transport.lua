@@ -1,7 +1,7 @@
 local json=require("dkjson")
 local Time=require("kowise/time")
 local Settings=require("kowise/settings")
-local Transport={}
+local Transport={userAgent="Kowise"}
 local base="https://readwise.io/api/v3/"
 local function encode(s)
     return (s:gsub("[^%w%-%._~]",function(b) return ("%%%02X"):format(b:byte()) end))
@@ -34,8 +34,8 @@ function Transport.public(ip)
         and not (a==203 and b==0 and c==113)
 end
 function Transport.prepare(q,token)
-    local r={method="GET",headers={["User-Agent"]="Kowise/1.1.0",["Accept-Encoding"]="identity"}}
-    if q.op=="image" or q.op=="raw" then
+    local r={method="GET",headers={["User-Agent"]=Transport.userAgent,["Accept-Encoding"]="identity"}}
+    if q.op=="image" or q.op=="raw" or q.op=="update" then
         if type(q.url)~="string" or #q.url>16384 or q.url:find("[%c%s\\#]") then return end
         local host,uri=q.url:match("^https://([%w%.%-]+)(/.*)$")
         if not host or #host>253 or not host:match("%.[%a]+$") or host:sub(1,1)=="."
@@ -44,6 +44,12 @@ function Transport.prepare(q,token)
             if #label>63 or label:find("^%-") or label:find("%-$") then return end
         end
         r.url,r.host,r.uri=q.url,host:lower(),uri
+        if q.op=="update" then
+            if r.host=="github.com" then
+                if not uri:match("^/nimarb/kowise/releases/latest/download/kowise%.update$")
+                    and not uri:match("^/nimarb/kowise/releases/download/v%d+%.%d+%.%d+/kowise%.update$") then return end
+            elseif r.host~="release-assets.githubusercontent.com" then return end
+        end
         return r
     end
     if not Settings.validToken(token) then return end
@@ -162,11 +168,24 @@ function Transport.fetch(q,token,ca)
     if headers["content-length"] and n~=tonumber(headers["content-length"]) then
         return {code=0,reason="Incomplete transfer",bytes=n}
     end
+    if q.op=="update" and code==302 then return {code=code,location=headers.location} end
     if code~=200 and code~=201 and code~=204 then
         return {code=code,bytes=n,retry=tonumber(headers["retry-after"]),
             reason=code==429 and "Rate limited. Resume later." or code==401 and "Check access token" or "HTTP "..tostring(code)}
     end
     return {code=code,body=not out and table.concat(chunks) or nil,bytes=n,digest=hash and hash(),date=Transport.date(headers.date)}
+end
+
+-- Only this credential-free request can follow GitHub release redirects.
+-- Validate each hop again and never return signed CDN URLs to the UI.
+function Transport.update(cap,ca)
+    local url="https://github.com/nimarb/kowise/releases/latest/download/kowise.update"
+    for _=1,3 do
+        local res=Transport.fetch({op="update",url=url,cap=cap},nil,ca)
+        if res.code==200 then return res.body end
+        if res.code~=302 or not res.location then return nil,res.code end
+        url=res.location
+    end
 end
 
 function Transport.decode(q,r)
