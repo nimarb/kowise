@@ -20,15 +20,17 @@ end
 
 function Runner.new(c,worker,clock)
     clock=clock or os.time
-    return function(q)
+    local function request(q,retrying)
         local wait=0
         local api=q.op~="image" and q.op~="raw"
+        local write=q.op=="patch" or q.op=="highlight" or q.op=="save_link"
         if api then
             local now=clock()
-            local delay=(c:state("cooldown") or 0)-now
-            if delay>0 then return {code=429,unstarted=true,reason="Resume in "..delay.." seconds"} end
-            wait=reserve(c,q.op=="patch" or q.op=="highlight" or q.op=="save_link",now)
+            local delay=math.max(0,(c:state("cooldown") or 0)-now)
+            if delay>0 and not retrying then return {code=429,unstarted=true,reason="Retry in "..delay.." seconds"} end
+            wait=reserve(c,write,now+delay)
             if not wait then return {code=429,unstarted=true,reason="Check device clock or resume in a minute"} end
+            wait=wait+delay
         end
         c:close()
         local result=worker(q,wait)
@@ -36,10 +38,13 @@ function Runner.new(c,worker,clock)
         if api and result.code==429 then
             local retry=math.max(1,math.ceil(result.retry or 60+math.random(10)))
             c:saveState("cooldown",clock()+retry)
-            result.reason="Reader rate limit. Resume in "..retry.." seconds."
+            -- One cancellable wait for a throttled read. Never replay a write.
+            if not write and not retrying and retry<=120 then return request(q,true) end
+            result.reason="Reader rate limit. Retry in "..retry.." seconds."
         end
         return Transport.decode(q,result)
     end
+    return request
 end
 
 -- Small local batches only need to return control to the event loop.
