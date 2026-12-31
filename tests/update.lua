@@ -5,6 +5,7 @@ package.loaded.version={getNormalizedCurrentVersion=function()return 20260701000
 
 local read,write=host.read,host.write
 local root="kowise.koplugin"
+package.loaded["kowise/atomic"]=dofile(root.."/kowise/atomic.lua")
 local Boot=dofile(root.."/bootstrap.lua")
 local function open()
     local store,start=Boot.open(root,"1.0.0")
@@ -39,6 +40,7 @@ assert(store:offer(release)==version)
 store:stage(release)
 local start
 store,start=open()
+package.loaded["kowise/atomic"]=nil
 local usbUpdater=store.offer
 local plugin=store:launch(start):new{ui=host.ui()}
 assert(read(current)==release and plugin.version==version)
@@ -79,6 +81,10 @@ assert(open():offer(read("conflict"))==nextVersion)
 assert(not pcall(store.stage,store,read("conflict")))
 dialog.ok_callback()
 assert(store.pending and restarts==1)
+plugin.transfer={}
+check(plugin,store)
+assert(restarts==1 and requests==2 and plugin.last:match("Pause"))
+plugin.transfer=nil
 check(plugin,store)
 assert(restarts==2 and requests==2)
 local dirsync=util.fsyncDirectory
@@ -138,6 +144,17 @@ store:ready()
 util.fsyncDirectory=dirsync
 assert(store.error and store.warning and open().version==nextVersion)
 write(current,release)
+
+-- KOReader can reuse the same plugin in ReaderUI after FileManager init failed.
+store,start=prepare()
+local retry=store:launch(start)
+local fileManager=host.ui()
+function fileManager.menu:registerToMainMenu() error("Menu unavailable") end
+assert(not pcall(retry.new,retry,{ui=fileManager}))
+local reader=host.ui()
+reader.document={}
+retry:new{ui=reader}
+assert(read(current)==release)
 
 -- Confirm only after initialization.
 store,start=prepare()

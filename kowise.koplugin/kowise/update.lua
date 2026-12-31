@@ -15,7 +15,7 @@ end
 
 return function(host,updates)
     if updates.error then return host:notice(updates.error) end
-    if updates.pending then return restart() end
+    if updates.pending and not host.transfer then return restart() end
     local reason=blocked(host)
     if reason then return host:notice(reason) end
 

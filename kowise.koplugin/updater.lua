@@ -15,22 +15,6 @@ function Updates:accepts(app)
     return app.schema=="3" and version and version>versionNumber(self.version)
 end
 
-local function writePending(path,body)
-    local ffi=require("ffi")
-    require("ffi/posix_h")
-    local util=require("ffi/util")
-    local name=path..".XXXXXX"
-    local tmp=ffi.new("char[?]",#name+1,name)
-    local fd=ffi.C.mkstemps(tmp,0)
-    assert(fd>=0)
-    local ok=ffi.C.write(fd,body,#body)==#body and util.fsyncOpenedFile(fd,true)
-    local file=ffi.string(tmp)
-    if ffi.C.close(fd)~=0 or not ok or not os.rename(file,path) then
-        os.remove(file)
-        error("Update write failed")
-    end
-end
-
 function Updates:offer(raw)
     if self.error then return nil,self.error end
     if self.pending or self.candidateDigest then return nil,"Restart KOReader to finish the update." end
@@ -46,7 +30,7 @@ function Updates:stage(raw)
     assert(not self.error and not self.pending and not self.candidateDigest)
     assert(sha256(raw)==self.offerDigest)
     local path=self.root.."/update.pending"
-    writePending(path,raw)
+    require("kowise/atomic")(path,raw)
     -- After rename the file may be visible even if the directory flush fails.
     local ok=pcall(function()
         assert(require("ffi/util").fsyncDirectory(path))

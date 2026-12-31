@@ -22,7 +22,11 @@ local function webLink(url)
     return authority~=nil and not authority:find("@",1,true)
 end
 
+-- KOReader can retry a failed init in another window. Only the first can confirm.
+local firstInit=true
 function Kowise:init()
+    local confirm=firstInit
+    firstInit=false
     self.version=updates.version
     Transfer.attach(self)
     self.ui.menu:registerToMainMenu(self)
@@ -50,7 +54,7 @@ function Kowise:init()
             end)
         end)
     end
-    updates:ready()
+    if confirm then updates:ready() end
     if updates.warning then
         self:notice(updates.warning)
         updates.warning=nil
