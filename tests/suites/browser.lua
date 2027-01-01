@@ -158,8 +158,7 @@ test("removing the active tab picks a fallback and restoring tabs preserves sour
 end)
 
 test("limits persist independently and source and full inventory changes need approval",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/settings.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     local Sources=require("kowise/sources")
     eq(Sources.fromList({"inbox","later","archive","shortlist"}),nil)
     eq(Sources.selected().feed,nil)
@@ -191,7 +190,7 @@ test("limits persist independently and source and full inventory changes need ap
     eq(c.config.library.preview_limit,25)
     approve()
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     eq(c.config.library.preview_limit,0)
     eq(c.config.downloads.recent_count,5)
     eq(c.config.source,"later,archive")
@@ -199,21 +198,16 @@ test("limits persist independently and source and full inventory changes need ap
 end)
 
 test("downloads resume in approved order without fetching other queued copies or uploading edits",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/approved.db")
+    local c=helpers.disk()
     local h=helpers.machine(c)
     local f=h.files
-    local rows={}
-    for i,id in ipairs({"a","b","c","d","e","f","g"}) do
-        rows[i]=item(id,{tags=i<=4 and {"weekday"} or {"weekend"},html_content="Body"})
-    end
-    c:ingest(rows)
-    assert(f:save(rows[2]))
+    local saved=item("b",{html_content="Body"})
+    c:ingest({item("a"),saved,item("c"),item("d"),item("e"),item("f"),item("g")})
+    assert(f:save(saved))
     c.config:set("sync","local_changes",true)
     c:edit("b","notes","unsent")
-    local queued=c:forDownload({location="new",sort="title",reverse=true,tag="weekend"},2)
-    eq(table.concat(ids(queued),","),"g,f")
     eq(#f:jobs("manual",3),0)
-    f:enqueue(ids(queued))
+    f:enqueue({"g","f"})
     eq(table.concat(ids(f:jobs("manual",3)),","),"g,f")
     local requests={}
     helpers.transport.fetch=function(q)
@@ -221,10 +215,8 @@ test("downloads resume in approved order without fetching other queued copies or
         if #requests==2 then return {code=0,reason="Paused"} end
         return helpers.listed({item(q.id,{html_content="Body"})})
     end
-    local immediate=c:forDownload({location="new",sort="title",reverse=true,tag="weekday"},10)
-    eq(table.concat(ids(immediate),","),"d,c,a")
-    h:start(nil,"download",f:enqueue(ids(immediate)))
-    eq(c:state("paused_job").attempted,1)
+    h:start(nil,"download",f:enqueue({"d","c","a"}))
+    eq(c:state("paused_job").ready,1)
     assert(h.transferResult.resumable)
     h:resumeTransfer()
     eq(c:state("paused_job"),nil)
@@ -315,7 +307,8 @@ test("review rejects stale decisions and lets the user compare the latest Reader
     c:ingest({d})
     confirm()
     eq(w.mode,"review")
-    eq(helpers.firstChange(c).state,"review")
+    local latest=helpers.firstChange(c)
+    eq(latest.state,"review")
     assert(not c:resolve(op,false))
     local _,rows=w:review(op)
     eq(rows[2].sub,'"newer"')
@@ -323,6 +316,7 @@ test("review rejects stale decisions and lets the user compare the latest Reader
     confirm()
     eq(helpers.firstChange(c).state,"queued")
     eq(helpers.firstChange(c).base,'"newer"')
+    assert(not c:resolve(latest,false),"An old review must not discard the requeued note")
     eq(c:detail(d.id).notes,"Kindle")
     c:close()
 end)

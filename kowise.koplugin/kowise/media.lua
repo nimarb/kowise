@@ -99,7 +99,7 @@ function Media:fetch(url,cover,maxBytes,process)
         local data,suffix
         if r.code==200 then data,suffix=prepare(r.body,cover,cap) end
         -- Count the larger of transferred and stored bytes for each image.
-        return {data=data,suffix=suffix,used=math.max(used,data and #data or 0),paused=r.reason=="Paused"}
+        return {data=data,suffix=suffix,used=math.max(used,data and #data or 0),paused=r.status=="paused"}
     end
     -- Inline images already run inside the article worker. Covers get their
     -- own worker so the UI never decodes a full-resolution download.

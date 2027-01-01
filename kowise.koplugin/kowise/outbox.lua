@@ -201,7 +201,8 @@ return function(Catalog,str,tagNames)
                 json.encode(value),op.id,value+0.000001)
             if self.db:one("SELECT changes() AS n").n>0 then return end
         end
-        self:setChange(op,nil)
+        self.db:query("DELETE FROM changes WHERE id=? AND field=?",op.id,op.field)
+        self:project(op.id)
     end
 
     -- Journal the exact PATCH together before the network worker can run.

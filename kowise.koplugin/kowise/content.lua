@@ -71,7 +71,7 @@ function Content.article(raw,image,formatting,cap)
     -- article keeps its alt text instead. Count encoded bytes in the file.
     local remaining=cap or math.huge
     for _,part in ipairs(parts) do remaining=remaining-#part end
-    if remaining<0 then return nil,"Article exceeds file size limit" end
+    if remaining<0 then return nil,"Article exceeds file size limit",nil,true end
     for _,pic in ipairs(pictures) do
         local available=remaining+#parts[pic.index]-#'<img src="">'
         if available>0 then

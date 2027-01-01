@@ -1,4 +1,3 @@
-local State=require("kowise/file_state")
 local Position=require("kowise/position")
 local Sources=require("kowise/sources")
 local DB=require("kowise/db")
@@ -239,14 +238,6 @@ function Catalog:categories(view)
     local clause,args=Selection.matching(self,view)
     return self.db:query("SELECT d.category,count(*) AS n"..clause..
         " AND d.category IS NOT NULL GROUP BY d.category ORDER BY d.category",unpack(args))
-end
-
-function Catalog:forDownload(view,limit)
-    local clause,args,order=Selection.matching(self,view)
-    args[#args+1]=math.min(100,limit)
-    return self.db:query([[SELECT d.id,d.title]]..clause..[[
-        AND ]]..State.automatic..[[
-        ORDER BY ]]..order.." LIMIT ?",unpack(args))
 end
 
 function Catalog:resume()

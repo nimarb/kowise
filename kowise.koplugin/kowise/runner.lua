@@ -18,6 +18,13 @@ local function reserve(c,write,now)
     return start-now
 end
 
+function Runner.interruption(r)
+    if r.status then return r.status end
+    if not r.code or r.permanent or r.oversize then return end
+    if r.code==429 then return "rate_limited" end
+    if r.code==0 or r.code==408 or r.code>=500 then return "interrupted" end
+end
+
 function Runner.new(c,worker,clock)
     clock=clock or os.time
     local function request(q,retrying)
@@ -34,7 +41,7 @@ function Runner.new(c,worker,clock)
         end
         c:close()
         local result=worker(q,wait)
-        if not result then return {code=0,reason="Paused",unstarted=wait>0 and not q.dispatched} end
+        if not result then return {code=0,status="paused",reason="Paused",unstarted=wait>0 and not q.dispatched} end
         if api and result.code==429 then
             local retry=math.max(1,math.ceil(result.retry or 60+math.random(10)))
             c:saveState("cooldown",clock()+retry)

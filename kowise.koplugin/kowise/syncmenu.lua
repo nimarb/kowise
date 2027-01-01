@@ -1,4 +1,4 @@
-local Operations=require("kowise/operations")
+local Sync=require("kowise/sync")
 local Selection=require("kowise/selection")
 return function(Browser,row,scopes)
     function Browser:selection()
@@ -88,11 +88,11 @@ return function(Browser,row,scopes)
         if h.transfer then
             add("Pause transfer",h.transfer.text,function()h:pauseTransfer()end)
         elseif paused then
-            add("Resume",Operations.names[paused.kind],function()h:resumeTransfer()end)
+            add("Resume",Sync.names[paused.kind],function()h:resumeTransfer()end)
             add("Discard paused task","Keep completed files and unsent changes",function()
                 h:confirm("Forget this task? Saved files and edits stay on this Kindle.",function()
                     if h.transfer then return end
-                    Operations.discard(c)
+                    Sync.discard(c)
                     h:dismissTransfer()
                 end)
             end)
@@ -105,7 +105,7 @@ return function(Browser,row,scopes)
         if not h.transfer and not paused then
             local scope=c.config.downloads.selection
             local counts=self.files:counts(scope)
-            add(Operations.names.prepare,(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
+            add(Sync.names.prepare,(counts.total-counts.ready).." missing ("..scopes[scope]..")",function()
                 local message=("%d of %d missing. Download up to %d copies, including retries, then verify this selection? No uploads or refresh."):format(
                     counts.total-counts.ready,counts.total,counts.eligible+counts.retryable)
                 h:confirm(message,function()h:start(self,"prepare")end)
@@ -145,7 +145,7 @@ return function(Browser,row,scopes)
         local rows={
             row("Last successful sync",stamp(last and last.time),function()self:text("Last successful sync",last and last.message or "No sync yet")end),
             row("Last transfer",record and record.message or "None",function()
-                self:text("Last transfer",record and (stamp(record.time).."\n"..Operations.names[record.kind].."\n"..record.message) or "None")
+                self:text("Last transfer",record and (stamp(record.time).."\n"..Sync.names[record.kind].."\n"..record.message) or "None")
             end),
             row("Rate limit",untilTime>os.time() and ("Wait "..(untilTime-os.time()).." s") or "Ready",function()self:rebuild()end),
             row("Failed or missing",scopes[scope]..": "..counts.failed,function()

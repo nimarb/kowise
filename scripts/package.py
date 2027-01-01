@@ -15,8 +15,9 @@ out.mkdir(exist_ok=True)
 target = out / (plugin.name + ".zip")
 
 modules = """
-    actions atomic browser catalog content db export file_state files media migrations notebook operations
-    options outbox position preferences resize runner screen selection settings sources sync syncmenu tabs time transfer transport update
+    actions atomic browser catalog content db export file_state files media migrations notebook
+    options outbox position preferences resize runner screen selection settings sources sync sync/previews sync/uploads sync/downloads sync/tags
+    syncmenu tabs time transfer transport update
 """.split()
 files = {
     "_meta.lua": plugin / "_meta.lua",

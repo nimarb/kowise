@@ -17,7 +17,7 @@ test("a nonmodal worker follows KOReader between hosts, pauses and resumes only 
         if not coroutine.yield() then return false end
         return true,fn()
     end
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/nonmodal.db")
+    local c=helpers.disk()
     local f=files(c)
     c:ingest({item("t1"),item("t2")})
     local ids=f:enqueue({"t1","t2"})
@@ -103,12 +103,9 @@ end)
 
 test("progress saved during a pending upload survives verification",function()
     local c=catalog()
-    local f=files(c)
     local d=item("turn-during-patch",{html_content="Text"})
-    c:ingest({d})
     c.config:set("sync","reading_position",true)
-    assert(f:save(d))
-    local path=f:readable(d.id)
+    local path=helpers.saved(c,d)
     c:capture(path,nil,0.4)
     local function api(q)
         if q.op=="get" then return listed({d}) end
@@ -129,11 +126,8 @@ end)
 
 test("editing a highlight note during upload queues the revision on the same child",function()
     local c=catalog()
-    local f=files(c)
     local d=item("note-during-patch",{html_content="Text"})
-    c:ingest({d})
-    assert(f:save(d))
-    local path=f:readable(d.id)
+    local path=helpers.saved(c,d)
     local mark={drawer="lighten",pos0="a",text="Text",note="first"}
     c:capture(path,{mark},0.1)
     local child={id="child",category="highlight",parent_id=d.id,content=mark.text,notes=""}
@@ -153,7 +147,7 @@ test("editing a highlight note during upload queues the revision on the same chi
         child.notes=q.body.notes
         return {code=200}
     end
-    local options={phase="changes",export=true}
+    local options={phase="changes",send=true}
     eq(sync(c,api,options).sent,1)
     eq(child.notes,"first")
     eq(c:entries(d.id,1,5)[1].status,"note")
@@ -177,7 +171,7 @@ test("starting sync from a book closes the panel and keeps a page turned during 
         require("kowise/transfer").run(h,function()
             eq(h.browser,nil)
             h.ui.view.footer.percent_finished=position
-            return {message="Done"}
+            return {text="Done",complete=true}
         end,nil,true)
         assert(h.transferResult.complete)
     end
@@ -218,17 +212,14 @@ end)
 
 test("a local deletion while the highlight is being created suppresses its note",function()
     local c=catalog()
-    local f=files(c)
     local d=item("delete-pending",{html_content="Text"})
-    c:ingest({d})
-    assert(f:save(d))
-    local path=f:readable(d.id)
+    local path=helpers.saved(c,d)
     c:capture(path,{{text="Text",pos0="a",drawer="lighten",note="private"}},0.1)
     sync(c,function(q)
         eq(q.op,"highlight")
         c:capture(path,{},0.1)
         return {code=201,data={id="child"}}
-    end,{phase="changes",export=true})
+    end,{phase="changes",send=true})
     eq(c:entries(d.id,1,5)[1].status,"local")
     eq(c:entries(d.id,1,5)[1].has_anchor,0)
     eq(#c:pendingMarks(),0)
@@ -236,12 +227,10 @@ test("a local deletion while the highlight is being created suppresses its note"
 end)
 
 test("pause before dispatch leaves a throttled highlight eligible and never posts",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/throttled-highlight.db")
-    local f=files(c)
+    local c=helpers.disk()
     local d=item("highlight-delay",{html_content="text"})
-    c:ingest({d})
-    assert(f:save(d))
-    c:capture(f:readable(d.id),{{text="text",pos0="a",drawer="lighten"}},0.1)
+    local path=helpers.saved(c,d)
+    c:capture(path,{{text="text",pos0="a",drawer="lighten"}},0.1)
     local times={}
     for i=1,50 do times[i]=100 end
     c:saveState("write_times",times)
@@ -256,7 +245,7 @@ test("pause before dispatch leaves a throttled highlight eligible and never post
         active=false
         return true,true
     end
-    local r=sync(c,Runner.new(c,worker,function()return 100 end),{phase="changes",export=true})
+    local r=sync(c,Runner.new(c,worker,function()return 100 end),{phase="changes",send=true})
     trap.dismissableRunInSubprocess=old
     eq(attempts,1)
     eq(r.error,"Paused")

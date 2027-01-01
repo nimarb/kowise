@@ -31,6 +31,11 @@ local function catalog(path)
     return require("kowise/catalog").open(path or ":memory:",false,config)
 end
 
+-- The profile survives a restart and is unique to this test.
+local function disk(name)
+    return catalog(profileDir().."/"..(name or "catalog")..".db")
+end
+
 local function item(id, overrides)
     local d = { id=id, location="new", title="A day "..id, author="Jo", site_name="Times",
         category="article", saved_at="2025-03-01T04:30:01Z", tags={}, notes="", reading_progress=0 }
@@ -38,16 +43,25 @@ local function item(id, overrides)
     return d
 end
 
+-- Exercise individual steps with an in-process Reader. Host tests use full
+-- operation routes, including permissions, persisted totals and restart.
 local function sync(c,request,options)
-    local engine=require("kowise/sync").new(c,request)
-    if options and options.plan then return engine:run(options) end
-    -- Standalone calls simulate a fresh task, including the host's checkpoint cleanup.
-    local opts={}
-    for key,value in pairs(options or {}) do opts[key]=value end
-    opts.plan={phase=opts.phase or "preview",scope=opts.scope or "active",ids=opts.ids}
-    local result=engine:run(opts)
+    local Sync=require("kowise/sync")
+    local o=options or {}
+    local host={catalog=c,files=o.files}
+    local plan=Sync.plan(host,o.kind or "sync",nil,o.view)
+    plan.phase,plan.scope=o.phase or plan.phase,o.scope or plan.scope
+    local engine=Sync.new(host,plan,request)
+    engine.send,engine.progress=o.send,o.progress
+    local route={"preview"}
+    if not engine.previewOnly then
+        route[2]="changes"
+        if o.files then route[3]="files" end
+    end
+    local stop=engine:advance(route)
     c:saveState("paused_job",nil)
-    return result
+    if stop then plan.status,plan.error=stop.status,stop.message end
+    return plan
 end
 local function listed(rows,cursor)
     return {code=200,data={results=rows,nextPageCursor=cursor}}
@@ -55,6 +69,12 @@ end
 local function files(c)
     local f=require("kowise/files")
     return f.new(c,profileDir(),function() return 9000000000 end,{protected=function()return false end})
+end
+local function saved(c,d)
+    local f=files(c)
+    c:ingest({d})
+    assert(f:save(d))
+    return assert(f:readable(d.id))
 end
 local function samplePDF()
     local body="%PDF-1.6\n"
@@ -93,7 +113,7 @@ end
 local helpers={
     transport=transport,
     firstChange=function(c)return c.db:one("SELECT * FROM changes ORDER BY at,id,field LIMIT 1")end,
-    test=test,eq=eq,item=item,catalog=catalog,files=files,
+    test=test,eq=eq,item=item,catalog=catalog,disk=disk,files=files,saved=saved,
     sync=sync,listed=listed,widget=widget,display=host.display,pdfResponse=pdfResponse,
     machine=machine,actions=host.actions,fm=host.fm,
     read=host.read,write=host.write,ui=host.ui,withFailedSync=host.withFailedSync,

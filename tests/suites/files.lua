@@ -34,8 +34,12 @@ test("only safe article content becomes readable and archive keeps the original 
     end
     save("simple",true,"<strong>Heading</strong>")
     local path=save("b",false,"<h2>Heading</h2>")
+    local bytes=read(path)
     c:edit("b","location","archive")
+    c:ingest({item("b",{title="Changed remotely"})})
+    assert(f:save(item("b",{html_content="Changed"})))
     eq(f:readable("b"),path)
+    eq(read(path),bytes)
     eq(c:detail("b").state,"ready")
     c:close()
 end)
@@ -45,6 +49,9 @@ test("raw PDFs require a complete local original and cannot fall back to a login
     local f=files(c)
     local pdf=item("pdf",{category="pdf",raw_source_url="https://cdn.invalid/signed",html_content="summary"})
     c:ingest({pdf})
+    local ok,_,stop=f:save(pdf,function()return {code=503,reason="HTTP 503"}end)
+    assert(not ok and not stop)
+    eq(c:detail(pdf.id).state,"failed")
     for _,payload in ipairs({"<h1>Login</h1>","%PDF-1.6\nbody\n%%EOF"}) do
         assert(not f:save(pdf,function(q)return pdfResponse(q,payload)end))
         assert(not f:readable("pdf"))
@@ -150,13 +157,13 @@ test("unsafe dimensions, failed conversions and oversized output leave the text 
 end)
 
 test("recovery cleans only recorded Kowise partials and finishes a committed stage after restart",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/recovery.sqlite")
+    local c=helpers.disk()
     local f=files(c)
     local d=item("half",{category="pdf",raw_source_url="https://invalid.test/pdf"})
     c:ingest({d,item("safe"),item("full",{category="pdf"})})
     local function interrupted(q)
         write(q.path,"%PDF-1.6")
-        return {code=0,reason="Paused"}
+        return {code=0,status="paused",reason="Paused"}
     end
     f:save(d,interrupted)
     local partial=c.db:one("SELECT staging FROM files WHERE id='half'").staging
@@ -197,6 +204,16 @@ test("coverage lists every missing match, shows partial text and keeps unavailab
     eq(c:page({preset="partial",scope="active"}).count,1)
     eq(c:page({preset="failed",scope="active"}).count,1)
     local file=f:readable("text")
+    local bytes=read(file)
+    eq(f:verify({}),0)
+    local count,why=f:verify({},function()return nil end)
+    eq(count,0)
+    eq(why.status,"paused")
+    f.free=function()return 256*1024*1024 end
+    eq(f:save(item("absent",{html_content="Body"})),nil)
+    eq(c:detail("absent").state,nil)
+    eq(f:readable("text"),file)
+    eq(read(file),bytes)
     os.remove(file)
     eq(f:verify({}),1)
     eq(c:page({preset="missing",scope="active"}).count,4)
@@ -208,30 +225,6 @@ test("coverage lists every missing match, shows partial text and keeps unavailab
     f:pin("older",true)
     eq(f:retry("manual"),1)
     eq(f:jobs("manual",1,"older")[1].id,"older")
-    c:close()
-end)
-
-test("transfer failures do not replace a known copy and pausing file verification makes no guesses",function()
-    local c=catalog()
-    local f=files(c)
-    local d=item("stable",{html_content="<p>First</p>"})
-    c:ingest({d})
-    assert(f:save(d))
-    local first=f:readable(d.id)
-    local bytes=read(first)
-    c:ingest({item(d.id,{title="Changed remotely"})})
-    assert(f:save(item(d.id,{html_content="Changed"})))
-    eq(f:readable(d.id),first)
-    eq(f:verify({}),0)
-    local count,why=f:verify({},function()return nil end)
-    eq(count,0)
-    eq(why,"Paused")
-    c:ingest({item("no-room")})
-    f.free=function()return 256*1024*1024 end
-    eq(f:save(item("no-room",{html_content="Body"})),nil)
-    eq(f:readable(d.id),first)
-    eq(c:detail("no-room").state,"failed")
-    eq(read(first),bytes)
     c:close()
 end)
 
@@ -326,7 +319,7 @@ test("download limits accept decimal commas and enforce article, image and origi
     assert(c:detail(plain.id).cover)
     assert(not f:save(pdf,function(q)
         eq(q.cap,1024*1024)
-        return {code=0,reason="Response too large"}
+        return {code=0,oversize=true,reason="Response too large"}
     end))
     eq(f:readable(pdf.id),nil)
     c:close()
