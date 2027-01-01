@@ -66,12 +66,6 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `sync.local_changes` | `true` | Send moves, seen status, tags, article notes, highlights and their notes to Reader on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
 
-### Keeping articles offline
-
-Articles you download or queue stay offline through the current transfer and any resumes. Cleanup can remove them on the next new sync. Choose **Pin offline** to keep an article longer or restore a removed download on the next sync.
-
-Cleanup keeps articles you're reading and those with local highlights or bookmarks. You may see more downloads than your recent and archived limits. If a replacement won't fit within your storage budget, the download pauses. Free space or raise the budget, then choose **Resume**.
-
 ### Filtering the library
 
 You can tap the page number to jump to a page. Hold **Sync** and choose **Unsynced Changes** to inspect changes.
