@@ -2,26 +2,29 @@ local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local sync,listed=helpers.sync,helpers.listed
 
-test("refresh rolls the library forward while old copies, pending edits and pins remain accessible",function()
+test("one preview page rotates only excess downloads and keeps pending edits and pins accessible",function()
     local c=catalog()
     c.config:set("library","locations",{"inbox"})
     local f=files(c)
     c.config:set("library","preview_limit",2)
+    c.config:set("downloads","recent_count",3)
     sync(c,function()return listed({item("old"),item("edit")},"rest")end)
     assert(f:save(item("old",{html_content="<p>Keep this offline</p>"})))
+    local oldest=helpers.saved(c,item("oldest",{html_content="Rotate me",saved_at="2025-02-01T00:00:00Z"}))
     c:edit("edit","notes","Local only")
     local requests=0
     local outcome=sync(c,function(q)
         requests=requests+1
         if q.op=="list" then
+            eq(q.page_size,2)
             eq(q.cursor,nil)
             eq(q.after,nil)
-            return listed({item("new-b"),item("new-a")},"rest")
+            return {code=200,data={count=1000000,results={item("new-b"),item("new-a")},nextPageCursor="rest"}}
         end
         eq(q.op,"body")
         assert(q.id=="new-b" or q.id=="new-a","download escaped the window: "..q.id)
         return listed({item(q.id,{html_content="New article"})})
-    end,{files=f})
+    end,{files=f,kind="refresh"})
     eq(outcome.ready,2)
     eq(requests,3)
     eq(c:page({location="all"}).count,2)
@@ -31,6 +34,7 @@ test("refresh rolls the library forward while old copies, pending edits and pins
     eq(c:page({preset="pending"}).rows[1].notes,"Local only")
     eq(f:counts("active").total,2)
     assert(f:readable("old"))
+    eq(io.open(oldest),nil)
     f:pin("edit",true)
     eq(f:counts("active").total,3)
     eq(#f:jobs("active",10),1)
@@ -39,40 +43,7 @@ test("refresh rolls the library forward while old copies, pending edits and pins
     eq(c:page({sort="title"}).rows[1].id,"new-b")
     eq(c:page({}).count,1)
     c.config:set("library","preview_limit",0)
-    eq(c:page({}).count,4)
-    c:close()
-end)
-
-test("a refresh rotates the oldest download within one metadata page",function()
-    local c=catalog()
-    c.config:set("library","locations",{"inbox"})
-    c.config:set("library","preview_limit",4)
-    c.config:set("downloads","recent_count",2)
-    local f=files(c)
-    local calls,bodies=0,0
-    local function api(q)
-        if q.op=="list" then
-            calls=calls+1
-            eq(q.page_size,4)
-            eq(q.cursor,nil)
-            local page={}
-            for i=1,4 do page[i]=item(("article-%03d"):format(i)) end
-            if calls>1 then page[4]=item("latest",{saved_at="2025-03-02T00:00:00Z"}) end
-            return {code=200,data={count=1000000,results=page,nextPageCursor="do-not-fetch"}}
-        end
-        eq(q.op,"body")
-        bodies=bodies+1
-        return listed({item(q.id,{html_content="Body"})})
-    end
-    eq(sync(c,api,{files=f}).ready,2)
-    local oldest=assert(f:readable("article-002"))
-    eq(sync(c,api,{files=f,kind="refresh"}).ready,1)
-    eq(io.open(oldest),nil)
-    assert(f:readable("latest"))
-    eq(calls,2)
-    eq(bodies,3)
-    eq(c:page({}).count,4)
-    eq(f:counts("active").ready,2)
+    eq(c:page({}).count,5)
     c:close()
 end)
 

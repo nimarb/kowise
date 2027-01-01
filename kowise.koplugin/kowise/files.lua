@@ -112,7 +112,7 @@ function Files:publish(id,fresh,process)
         if not os.rename(job.staging,path) then return nil,"Cannot publish download" end
     end
     self.db:query([[UPDATE files SET state='ready',path=target,staging=NULL,target=NULL,reason=NULL,
-        priority=0,text_row=NULL,opened=0 WHERE id=?]],id)
+        text_row=NULL,opened=0 WHERE id=?]],id)
     -- Indexing is disposable. A failed index write cannot invalidate the book.
     if job.kind=="html" and self.c.config.library.index_article_text and self.c:hasFTS() then pcall(self.indexFile,self,id,path,process) end
     return true
@@ -266,9 +266,16 @@ end
 function Files:queue(id)
     return self:enqueue({id})
 end
+-- Explicit downloads keep their priority through publication and resume.
+-- Only a new library sync releases completed requests for cleanup.
+function Files:clearCompletedPriorities()
+    self.db:query("UPDATE files SET priority=0 WHERE state='ready' AND priority>0")
+end
 function Files:pin(id,pinned)
     self.db:query([[INSERT INTO files(id,state,pinned) VALUES(?,'idle',?)
-        ON CONFLICT(id) DO UPDATE SET pinned=excluded.pinned]],id,pinned and 1 or 0)
+        ON CONFLICT(id) DO UPDATE SET pinned=excluded.pinned,
+        state=CASE WHEN excluded.pinned=1 AND files.state='removed' THEN 'idle' ELSE files.state END,
+        reason=CASE WHEN excluded.pinned=1 AND files.state='removed' THEN NULL ELSE files.reason END]],id,pinned and 1 or 0)
 end
 
 function Files:counts(scope)
@@ -364,33 +371,49 @@ function Files:copyCount()
     return self.db:one("SELECT count(*) AS n FROM files WHERE state IN ('ready','attention')").n
 end
 
--- Manual removal has stricter checks. Rotation only discards a managed
--- reading copy. Document metadata, sidecars and pending edits stay intact.
+-- Metadata edits and remote highlights don't depend on the downloaded copy.
+local rotationChecks=[[ AND f.priority=0
+    AND (d.local_progress IN (0,1) OR (d.local_progress IS NULL AND f.opened=0))
+    AND NOT EXISTS(SELECT 1 FROM notebook WHERE parent=d.id AND status!='remote' AND has_anchor=1)]]
 local manualChecks=[[ AND f.opened=0 AND d.last_local IS NULL
     AND NOT EXISTS(SELECT 1 FROM changes WHERE id=d.id)
     AND NOT EXISTS(SELECT 1 FROM notebook WHERE parent=d.id)]]
 
-function Files:removable(id,rotate,process)
-    local query=[[SELECT d.id,d.title,f.path,f.bytes,f.kind,f.digest,f.text_row FROM files f
+local function candidate(self,id,rotate)
+    local query=[[SELECT d.id,d.title,f.path,f.bytes,f.kind,f.digest,f.text_row,f.opened FROM files f
         JOIN documents d ON d.id=f.id WHERE d.id=? AND f.state='ready'
         AND f.pinned=0 AND f.digest IS NOT NULL]]
-    if not rotate then query=query..manualChecks end
-    local r=self.db:one(query,id)
+    local r=self.db:one(query..(rotate and rotationChecks or manualChecks),id)
     if not r or not r.path or not self.free() then return end
+    local unmarked=false
+    if rotate then
+        local annotated=self.c:state("annotations:"..r.path)
+        if annotated then return end
+        if r.opened==1 and annotated==nil then return end
+        unmarked=annotated==false
+    end
     local name,kind=r.path:match("/([%da-f]+)%.(%a+)$")
     if not name or #name~=32 or kind~=r.kind or r.path~=self.root.."/"..name.."."..kind
-        or not self.checks.protected or self.checks.protected(r.path,rotate) then return end
+        or not self.checks.protected or self.checks.protected(r.path,unmarked) then return end
     if size(r.path)~=r.bytes then return end
+    return r
+end
+function Files:removable(id,rotate,process)
+    local r=candidate(self,id,rotate)
+    if not r then return end
     if process then
         local result=process("Checking old download",function()return {digest=digest(r.path)}end)
         if not result then return nil,{status="paused",message="Paused"} end
-        if result.digest~=r.digest or self.checks.protected(r.path,rotate) then return end
+        if result.digest~=r.digest then return end
+        -- The reader can open, annotate or pin the file while hashing runs.
+        return candidate(self,id,rotate)
     elseif digest(r.path)~=r.digest then return end
     return r
 end
 function Files:finishRemoval(r)
     self:discardCover(r.id)
     self.db:transaction(function()
+        self.c:saveState("annotations:"..r.path,nil)
         if r.text_row and self.c:hasFTS() then
             self.db:query("DELETE FROM article_index WHERE rowid=?",r.text_row)
         end
@@ -426,21 +449,17 @@ function Files:removeCopy(preview,rotate,process)
     return true
 end
 
--- Consider an incoming replacement before saving only when space is tight.
-function Files:trim(process,incoming,keep,location)
-    local key=location=="archive" and "archived_count" or "recent_count"
+-- Only published copies count. A pending replacement might never fit.
+function Files:trim(process)
     for _,group in ipairs(Selection.groups) do
         local count=self.c.config.downloads[group.key]
-        if count>0 and (not location or key==group.key) then
-            local rows=self.db:query([[SELECT d.id,f.path,f.digest FROM documents d LEFT JOIN files f ON f.id=d.id
-                WHERE d.id IN (SELECT id FROM files WHERE state='ready' UNION SELECT ?)
-                AND coalesce(f.pinned,0)=0 AND ]]..group.where..
-                " ORDER BY "..group.order.." LIMIT -1 OFFSET ?",incoming,count)
+        if count>0 then
+            local rows=self.db:query([[SELECT d.id,f.path,f.digest FROM files f JOIN documents d ON d.id=f.id
+                WHERE f.state='ready' AND f.pinned=0 AND ]]..group.where..
+                " ORDER BY "..group.order.." LIMIT -1 OFFSET ?",count)
             for _,r in ipairs(rows) do
-                if r.id~=incoming and r.id~=keep then
-                    local _,err=self:removeCopy(r,true,process)
-                    if err then return err end
-                end
+                local _,err=self:removeCopy(r,true,process)
+                if err then return err end
             end
         end
     end
