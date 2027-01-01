@@ -287,10 +287,19 @@ function Files:dense(location)
     return counts.missing>=10 and counts.missing>=counts.total/3
 end
 
-function Files:jobs(scope,limit,id)
-    local sql=[[SELECT d.id,d.location,f.priority,f.pinned FROM documents d
-        LEFT JOIN files f ON f.id=d.id WHERE ]]..Selection.downloads(scope,self.c)..[[
+local function eligibleFiles(c,scope)
+    return [[ FROM documents d
+        LEFT JOIN files f ON f.id=d.id WHERE ]]..Selection.downloads(scope,c)..[[
         AND ]]..State.automatic
+end
+
+function Files:batchCount(scope,location)
+    return self.db:one("SELECT count(*) AS n"..eligibleFiles(self.c,scope)..[[
+        AND d.location=? AND coalesce(f.priority,0)=0 AND coalesce(f.pinned,0)=0]],location).n
+end
+
+function Files:jobs(scope,limit,id)
+    local sql="SELECT d.id,d.location,f.priority,f.pinned"..eligibleFiles(self.c,scope)
     if id then return self.db:query(sql.." AND d.id=?",id) end
     return self.db:query(sql..[[ ORDER BY coalesce(f.priority,0) DESC,coalesce(f.pinned,0) DESC,
         CASE WHEN d.local_progress>0 AND d.local_progress<1 THEN 0

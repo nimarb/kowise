@@ -63,7 +63,7 @@ function Transport.prepare(q,token)
     elseif q.op=="tags" then
         r.url=base.."tags/"..(q.cursor and "?pageCursor="..encode(q.cursor) or "")
     elseif q.op=="list" or q.op=="get" or q.op=="body" or q.op=="batch" then
-        local size=q.id and 1 or q.op=="batch" and 5 or q.page_size or 100
+        local size=q.id and 1 or q.page_size or 100
         if type(size)~="number" or size<1 or size>100 or size%1~=0 then return end
         local params={"limit="..size}
         if q.id then params[#params+1]="id="..encode(q.id) end
