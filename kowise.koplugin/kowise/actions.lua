@@ -47,14 +47,8 @@ function Actions.actions(w)
     local c=w.catalog
     local batch=w:batchState()
     local cap=c.config.library.preview_limit
-    local n=10
     local rows={
         row("Settings","Account, library, downloads and sync",function()w:push("settings")end),
-        row("Download next "..n,"First eligible articles in this sort order",function()
-            local plan=c:forDownload(w.view,n)
-            if #plan==0 then w.host:notice("No new articles in this view to download.") return end
-            w:push("plan",plan)
-        end),
         row("Select articles","Download, tag or archive across pages",function()
             w.picks={}
             w:push("library")

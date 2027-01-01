@@ -122,16 +122,17 @@ end
 -- objects, secret-bearing request state or untrusted error messages.
 function Transport.fetch(q,token,ca)
     local r=Transport.prepare(q,token)
-    if not r then return {code=0,reason="Invalid request or unsupported URL"} end
+    if not r then return {code=0,permanent=true,reason="Invalid request or unsupported URL"} end
     local http=require("socket.http")
-    if http.PROXY then return {code=0,reason="Proxy not supported"} end
+    if http.PROXY then return {code=0,permanent=true,reason="Proxy not supported"} end
     local out
     if q.op=="raw" then
         out=io.open(q.path,"wb")
-        if not out then return {code=0,reason="Write failed"} end
+        if not out then return {code=0,status="storage",reason="Write failed"} end
     end
     local hash=out and require("ffi/sha2").sha256()
     local n,chunks,stopped,start=0,{},nil,os.time()
+    local status,oversize
     local cap=q.cap or 6*1024*1024
     -- LuaSocket asks for an entire HTTP chunk before the sink sees any
     -- bytes. Bound that read as well as cumulative writes. Fixed-size
@@ -139,17 +140,17 @@ function Transport.fetch(q,token,ca)
     local function allowRead(pattern)
         if os.time()-start>(out and 180 or 60) then stopped="Timeout"
         elseif type(pattern)=="number" and pattern>math.max(8192,cap-n) then
-            stopped="Response too large"
+            stopped,oversize="Response too large",true
         end
         return not stopped
     end
     local function sink(chunk)
         if not chunk then return 1 end
         n=n+#chunk
-        if n>cap then stopped="Response too large"
+        if n>cap then stopped,oversize="Response too large",true
         elseif os.time()-start>(out and 180 or 60) then stopped="Timeout"
         elseif out then
-            if not out:write(chunk) then stopped="Write failed" else hash(chunk) end
+            if not out:write(chunk) then stopped,status="Write failed","storage" else hash(chunk) end
         else chunks[#chunks+1]=chunk end
         if stopped then return nil,stopped end
         return 1
@@ -159,10 +160,10 @@ function Transport.fetch(q,token,ca)
         create=function() return connection(r.host,ca or "data/ca-bundle.crt",allowRead) end,
         source=r.body and require("ltn12").source.string(r.body),sink=sink,
     })
-    if out and not out:close() then stopped="Write failed" end
+    if out and not out:close() then stopped,status="Write failed","storage" end
     if not ok or not res or stopped then
         return {code=0,reason=stopped or "Connection or TLS failed. Check Wi-Fi and clock.",
-            oversize=stopped=="Response too large",bytes=n}
+            status=status,oversize=oversize,bytes=n}
     end
     headers=headers or {}
     if headers["content-length"] and n~=tonumber(headers["content-length"]) then

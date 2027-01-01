@@ -2,7 +2,7 @@
 -- Only the current presenter may redraw or pause it. SQLite work stays on
 -- KOReader's event loop, with at most one network subprocess outstanding.
 local UI=require("ui/uimanager")
-local Operations=require("kowise/operations")
+local Sync=require("kowise/sync")
 local Sources=require("kowise/sources")
 local Transfer={}
 Transfer.__index=Transfer
@@ -42,13 +42,11 @@ end
 function Transfer:report(q,delay)
     local text=q.label or "Syncing"
     local previous=self.item
-    if q.op~="image" and q.op~="raw" and q.op~="render" then self.item=q.op=="body" and q.id or nil end
-    if q.completed then
+    if q.op~="image" and q.op~="raw" and q.op~="render" then
+        self.item=q.op=="body" and q.id or nil
         self.completed,self.total=q.completed,q.total
-    elseif q.op~="image" and q.op~="raw" and q.op~="render" then
-        self.completed,self.total=nil,nil
     end
-    if q.op=="body" and self.total and self.total>0 then
+    if q.op=="body" and q.completed and self.total and self.total>0 then
         self.total=math.max(q.completed+1,self.total)
         text="Downloading "..(q.completed+1).." of "..self.total
     end
@@ -83,65 +81,40 @@ function Transfer:report(q,delay)
     end
 end
 
-local function finish(job,ok,result)
+local function finish(job,ok,summary)
     if current~=job then return end
     current=nil
     job.signal=nil
     local host=job.host
     if host then host.transfer=nil end
-    local message
-    if job.cancelled then message=job.pauseMessage or "Paused. Tap Resume to continue"
-    elseif not ok then message="Sync stopped. Check storage and retry"
-    elseif result.error or result.partial then message=result.error or result.partial
-    elseif result.message then message=result.message
-    elseif job.batch then message="Previews loaded"
-    else
-        message=("Sync complete: %d saved, %d failed, %d confirmed"):format(result.ready,result.failed,result.sent)
-    end
-    local complete=ok and not job.cancelled and not result.error and not result.partial
-    local resumable=job.plan and (job.cancelled or ok and (result.partial or result.error=="Storage budget reached"
-        or result.error=="Storage unavailable or low" or result.error=="Paused"))
-    if job.plan then
-        local saved=pcall(function()
-            local c=job.catalog
-            if not resumable then c:saveState("paused_job",nil) end
-            local record={time=os.time(),kind=job.plan.kind,message=message}
-            c:saveState("last_transfer",record)
-            if complete and result.failed==0 and (job.plan.kind=="sync" or job.plan.kind=="refresh") then c:saveState("last_success",record) end
-            if complete and result.path then c:saveState("last_export",result.path) end
-        end)
-        if not saved then
-            message="Could not save transfer status. Check storage"
-            complete=false
-        end
-    end
     if not host or host.catalog~=job.catalog then job.catalog:close() end
     if not host then return end
-    local summary={text=message,finished=true,complete=complete,resumable=resumable and true or false,
-        budgetReached=message=="Storage budget reached"}
+    if not ok then
+        summary={text="Sync stopped. Check storage and retry",complete=false,resumable=job.plan~=nil}
+    end
+    summary.finished=true
+    local complete=summary.complete
     if not complete then summary.completed,summary.total=job.completed,job.total end
     host.transferResult=summary
     local browser=host.browser
-    if complete then
-        if job.batch and browser and browser==job.origin and browser.view==job.batchView and browser.mode==job.batchMode
-            and job.plan.section==Sources.section(browser.view.location) then
-            browser.view.page,browser.view.anchor=1,nil
-            browser:home()
-        elseif job.initialPosition and host==job.reader and host.managed
-            and require("kowise/position").current(host.ui)==job.initialPosition then
-            host:resumePosition()
-        end
+    if complete and job.batch and browser and browser==job.origin and browser.view==job.batchView
+        and browser.mode==job.batchMode and job.plan.section==Sources.section(browser.view.location) then
+        browser.view.page,browser.view.anchor=1,nil
+        browser:home()
+    elseif complete and job.initialPosition and host==job.reader and host.managed
+        and require("kowise/position").current(host.ui)==job.initialPosition then
+        host:resumePosition()
     end
     host:updateTransfer(true)
-    if job.notify and not job.cancelled then host:notice(message,complete and 2 or nil) end
-    if resumable then return end
+    if job.notify and not job.cancelled then host:notice(summary.text,complete and 2 or nil) end
+    if summary.resumable then return end
     UI:scheduleIn(5,function()
         if host.transferResult==summary then
             host.transferResult=nil
             host:updateTransfer(true)
         end
     end)
-    if complete and result.ready==1 and job.onDownloaded and browser and browser==job.origin then
+    if complete and summary.ready==1 and job.onDownloaded and browser and browser==job.origin then
         browser:invoke(job.onDownloaded)
     end
 end
@@ -149,7 +122,7 @@ end
 function Transfer.run(host,work,batch,syncPosition,plan)
     if current then return end
     local job=setmetatable({host=host,profile=host:profile(),catalog=host.catalog,
-        batch=batch,plan=plan,text=plan and Operations.names[plan.kind] or "Starting sync"},Transfer)
+        batch=batch,plan=plan,text=plan and Sync.names[plan.kind] or "Starting sync"},Transfer)
     if batch then
         job.origin=host.browser
         job.batchView=host.browser and host.browser.view
@@ -163,7 +136,6 @@ function Transfer.run(host,work,batch,syncPosition,plan)
     local function active() return current==job and not job.cancelled end
     require("ui/trapper"):wrap(function()
         local ok,result=pcall(function()
-            if plan then job.catalog:saveState("paused_job",plan) end
             local browser=host.browser
             if browser and browser.mode=="sync" and not host.ui.document then
                 browser:home()
@@ -201,14 +173,14 @@ function Transfer.saveLink(host,url)
     whenReady(host,nil,true,function(token)
         Transfer.run(host,function(job,active)
             job.notify=true
-            job.pauseMessage="Link save interrupted. Check Readwise"
             local Runner=require("kowise/runner")
             local request=Runner.new(job.catalog,Runner.worker(token,active,job))
             local r=request({op="save_link",body={url=url},label="Adding to Readwise"})
+            if job.cancelled then return {text="Link save interrupted. Check Readwise",complete=false} end
             if (r.code==201 or r.code==200) and r.data and type(r.data.id)=="string" and r.data.id~="" then
-                return {message=r.code==201 and "Added to Readwise" or "Already in Readwise"}
+                return {complete=true,text=r.code==201 and "Added to Readwise" or "Already in Readwise"}
             end
-            return {error=r.reason or "Could not confirm the save. Check Readwise."}
+            return {complete=false,text=r.reason or "Could not confirm the save. Check Readwise."}
         end)
     end)
 end
@@ -217,30 +189,25 @@ function Transfer.startOperation(host,browser,kind,ids,onDownloaded)
     if current or browser and browser.closed then return end
     local c=host.catalog
     local paused=c:state("paused_job")
-    local resuming=kind=="resume"
-    if paused and not resuming then
+    if paused and kind~="resume" then
         host:notice("Resume or discard the paused task in Sync details first.")
         return
     end
-    if resuming and not paused then return end
-    local plan=paused or Operations.new(c,kind,ids,browser and browser.view)
-    if not Operations.compatible(c,plan) then
+    if kind=="resume" and not paused then return end
+    local plan=paused or Sync.plan(host,kind,ids,browser and browser.view)
+    if not Sync.compatible(c,plan) then
         host:notice("Limits or selection changed. Discard the paused task in Sync details to start again.")
         return
     end
-    if plan.kind=="prepare" and not resuming then
-        local counts=host.files:counts(plan.scope)
-        if counts.eligible+counts.retryable==0 then plan.phase="verify" end
-    end
-    whenReady(host,browser,Operations.online(plan),function(token)
-        if not Operations.compatible(c,plan) then return end
+    whenReady(host,browser,Sync.online(plan),function(token)
+        if not Sync.compatible(c,plan) then return end
         if host.managed then host.ui:saveSettings() end
-        local options=Operations.options(host,plan,resuming)
+        local sync=Sync.new(host,plan)
         Transfer.run(host,function(job,active)
             -- Opening belongs to this tap, never to a resumed download.
             if onDownloaded then job.origin,job.onDownloaded=browser,onDownloaded end
-            return Operations.execute(job,active,options,token)
-        end,options.metadata_only,options.progress,plan)
+            return sync:run(job,active,token)
+        end,sync.previewOnly,sync.progress,plan)
     end)
 end
 

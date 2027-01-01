@@ -3,8 +3,7 @@ local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.ca
 local sync,listed=helpers.sync,helpers.listed
 
 test("unlimited pages checkpoint atomically, restart follows the cursor, never purges",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/unlimited-pages.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     c.config:set("library","preview_limit",0)
     c:ingest({item("old")})
     local outcome=sync(c,function(q)
@@ -15,7 +14,7 @@ test("unlimited pages checkpoint atomically, restart follows the cursor, never p
     eq(c:state("scan").cursor,"page-2")
     eq(c:state("last_sync"),nil)
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     sync(c,function(q)
         eq(q.cursor,"page-2")
         return listed({item("second")})
@@ -30,6 +29,75 @@ test("unlimited pages checkpoint atomically, restart follows the cursor, never p
         return listed({item("first")})
     end)
     assert(c:state("last_sync").audit>last.audit)
+    c:close()
+end)
+
+test("one document check, PATCH and readback isolate conflicts and verify each changed field",function()
+    local json=require("dkjson")
+    local c=catalog()
+    local d=item("combined",{tags={"old"},notes="original",first_opened_at="2026-03-01T04:30:01Z"})
+    c:ingest({d})
+    c:edit(d.id,"location","archive")
+    c:edit(d.id,"tags",{"kindle"})
+    c:edit(d.id,"notes","local")
+    c:edit(d.id,"seen",false)
+    d.notes="phone"
+    d.tags={"old","phone"}
+    local calls={}
+    local r=sync(c,function(q)
+        calls[#calls+1]=q.op
+        eq(q.id,d.id)
+        if q.op=="get" then return listed({d}) end
+        eq(q.op,"patch")
+        eq(q.body.notes,nil)
+        eq(q.body.seen,false)
+        eq(q.body.location,"archive")
+        eq(table.concat(q.body.tags,","),"kindle,phone")
+        d.tags=q.body.tags
+        d.first_opened_at,d.last_opened_at=json.null,json.null
+        d.location="later"
+        return {code=200}
+    end,{phase="changes",send=true})
+    eq(table.concat(calls,","),"get,patch,get")
+    eq(r.sent,2)
+    eq(c:status().review,2)
+    eq(c:status().waiting,0)
+    eq(c:change(d.id,"notes").observed,'"phone"')
+    eq(c:change(d.id,"location").observed,'"later"')
+    c:close()
+end)
+
+test("a lost grouped response is reconciled field by field without replay",function()
+    local c=catalog()
+    local d=item("lost")
+    c:ingest({d})
+    c:edit(d.id,"notes","Kindle")
+    c:edit(d.id,"location","archive")
+    c:edit(d.id,"tags",{"test"})
+    d.tags=require("dkjson").null
+    local options={phase="changes",send=true}
+    local r=sync(c,function(q)
+        if q.op=="get" then return listed({d}) end
+        eq(q.op,"patch")
+        eq(q.body.tags,nil)
+        eq(q.body.notes,"Kindle")
+        eq(q.body.location,"archive")
+        d.location=q.body.location
+        d.notes="later edit"
+        return {code=0,reason="Lost response"}
+    end,options)
+    eq(r.error,"Lost response")
+    eq(c:change(d.id,"tags").state,"review")
+    eq(c:change(d.id,"location").state,"sending")
+    eq(c:change(d.id,"notes").sent,'"Kindle"')
+    r=sync(c,function(q)
+        eq(q.op,"get")
+        return listed({d})
+    end,options)
+    eq(r.sent,1)
+    eq(c:change(d.id,"location"),nil)
+    eq(c:change(d.id,"notes").state,"review")
+    eq(c:status().review,2)
     c:close()
 end)
 
@@ -53,7 +121,7 @@ test("conflicting and stale moves wait for review while independent tag edits me
     eq(c:status().edits,1)
     eq(helpers.firstChange(c).state,"review")
     eq(c:detail("a").location,"archive")
-    c:resolve("a","location",false)
+    assert(c:resolve(helpers.firstChange(c),false))
     eq(c:detail("a").location,"later")
 
     local d=item("guard",{updated_at="2026-03-01T04:30:01Z"})
@@ -68,13 +136,18 @@ test("conflicting and stale moves wait for review while independent tag edits me
     c:close()
 end)
 
+local function articles(n)
+    local docs={}
+    for i=1,n do docs[i]=item(("article-%03d"):format(i),{html_content="Text "..i}) end
+    return docs
+end
+
 test("an unlimited dense library uses a resumable body pass that never advances inventory",function()
     local c=catalog()
     c.config:set("library","preview_limit",0)
     c.config:set("downloads","recent_count",0)
     local f=files(c)
-    local docs={}
-    for i=1,15 do docs[i]=item("dense-"..i,{html_content="Text"}) end
+    local docs=articles(15)
     c:ingest(docs)
     local pause=true
     local function api(q)
@@ -82,9 +155,7 @@ test("an unlimited dense library uses a resumable body pass that never advances 
         eq(q.location,"new")
         if q.cursor=="5" and pause then return {code=0,reason="Paused"} end
         local start=tonumber(q.cursor) or 0
-        local page={}
-        for i=start+1,start+5 do page[#page+1]=docs[i] end
-        return listed(page,start<10 and tostring(start+5) or nil)
+        return listed({unpack(docs,start+1,start+5)},start<10 and tostring(start+5) or nil)
     end
     local o={phase="files",files=f,scope="active"}
     eq(sync(c,api,o).error,"Paused")
@@ -95,15 +166,8 @@ test("an unlimited dense library uses a resumable body pass that never advances 
     c:close()
 end)
 
-local function articles(n)
-    local docs={}
-    for i=1,n do docs[i]=item(("article-%03d"):format(i),{html_content="Text "..i}) end
-    return docs
-end
-
 test("a limited sync batches 50 downloads and resumes the final page without advancing previews",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/limited-bodies.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     local docs=articles(100)
     local requests,pages=0,0
     local pause=true
@@ -130,7 +194,7 @@ test("a limited sync batches 50 downloads and resumes the final page without adv
     assert(h.transferResult.resumable,h.transferResult.text)
     eq(h.files:counts("active").ready,45)
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     h=helpers.machine(c)
     pause=false
     h:resumeTransfer()
@@ -253,16 +317,55 @@ test("notebook captures only managed highlights, retries cannot create a duplica
         calls=calls+1
         return {code=0,reason="Lost response"}
     end
-    for _=1,2 do sync(c,api,{phase="changes",export=true}) end
+    for _=1,2 do sync(c,api,{phase="changes",send=true}) end
     eq(calls,1)
     eq(c:entries("h",1,5)[1].status,"review")
     c:close()
 end)
 
+test("throttling during highlight creation, note upload and verification preserves the child ID",function()
+    local c=catalog()
+    local d=item("throttled-mark",{html_content="Text"})
+    local path=helpers.saved(c,d)
+    c:capture(path,{{text="Text",pos0="a",drawer="lighten",note="Local note"}})
+    local child={id="child",category="highlight",parent_id=d.id,content="Text",notes=""}
+    local posts,patches,reads=0,0,0
+    local function api(q)
+        if q.op=="highlight" then
+            posts=posts+1
+            if posts==1 then return {code=429} end
+            return {code=201,data={id=child.id}}
+        end
+        eq(q.id,child.id)
+        if q.op=="get" then
+            reads=reads+1
+            if reads==3 then return {code=429} end
+            return listed({child})
+        end
+        eq(q.op,"patch")
+        patches=patches+1
+        if patches==1 then return {code=429} end
+        child.notes=q.body.notes
+        return {code=200}
+    end
+    local options={phase="changes",send=true}
+    for _,state in ipairs({"queued","note","note"}) do
+        assert(sync(c,api,options).error)
+        local mark=c:entries(d.id,1,1)[1]
+        eq(mark.status,state)
+        if state=="note" then eq(mark.external_id,child.id) end
+    end
+    eq(sync(c,api,options).sent,1)
+    eq(child.notes,"Local note")
+    eq(posts,2)
+    eq(patches,2)
+    eq(c:status().pending,0)
+    c:close()
+end)
+
 test("request budget survives restart, observes server cooldown, closes DB before work and decodes in parent",function()
     local Runner=require("kowise/runner")
-    local path=os.getenv("KOWISE_TMPDIR").."/throttle.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     local now,tries=5000,0
     local function run(q,wait)
         eq(c.db.conn,nil)
@@ -276,7 +379,7 @@ test("request budget survives restart, observes server cooldown, closes DB befor
     for _=1,20 do eq(#r({op="list"}).data.results,0) end
     eq(now,5000)
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     r=make()
     eq(r({op="body"}).code,200)
     assert(now>=5060)
@@ -289,7 +392,7 @@ test("request budget survives restart, observes server cooldown, closes DB befor
 end)
 
 test("a throttled read waits for Reader and retries the same page only once",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/retry.db")
+    local c=helpers.disk()
     local now,waits=1000,{}
     local function run(q,wait)
         eq(q.cursor,"same")
@@ -330,12 +433,10 @@ end)
 test("highlight notes require the exact passage on preflight and after sending",function()
     for _,mode in ipairs({"existing","missing","different","same","changed"}) do
         local c=catalog()
-        local f=files(c)
         local d=item("mark-"..mode,{html_content="Exact passage"})
-        c:ingest({d})
-        assert(f:save(d))
+        local path=helpers.saved(c,d)
         local mark={text="Exact passage",note="Local note",drawer="lighten",pos0="x",pos1="y"}
-        c:capture(f:readable(d.id),{mark},0.1)
+        c:capture(path,{mark},0.1)
         local note,patches="",0
         local r=sync(c,function(q)
             if q.op=="highlight" then return {code=mode=="existing" and 200 or 201,data={id="created"}} end
@@ -351,7 +452,7 @@ test("highlight notes require the exact passage on preflight and after sending",
                 row.content="Different"
             end
             return listed({row})
-        end,{phase="changes",export=true})
+        end,{phase="changes",send=true})
         eq(patches,(mode=="same" or mode=="changed") and 1 or 0)
         eq(r.sent,mode=="same" and 1 or 0)
         local entry=c:entries(d.id,1,5)[1]
@@ -361,29 +462,27 @@ test("highlight notes require the exact passage on preflight and after sending",
     end
 end)
 
-test("Pending pages reach every change and highlight, uploads have independent limits",function()
+test("pending pages and a single sync reach every enabled change and highlight",function()
     local c=catalog()
-    local f=files(c)
     local d=item("bookmarks",{html_content="test"})
-    c:ingest({d})
-    assert(f:save(d))
-    -- One more of each than a single upload can send.
+    local path=helpers.saved(c,d)
+    local expected,keys={},{}
     for i=1,11 do
         local id=tostring(i)
+        expected[id]="edit"
         c:ingest({item(id)})
         c:edit(id,"location","archive")
     end
     local marks={}
     for i=1,6 do
         marks[i]={text="Point "..i,drawer="lighten",pos0=tostring(i)}
+        expected[marks[i].text]="highlight"
     end
-    c:capture(f:readable(d.id),marks,0.2)
+    c:capture(path,marks,0.2)
     c.config:set("sync","local_changes",false)
     eq(c:status().pending,0)
     c.config:set("sync","local_changes",true)
     eq(c:status().pending,17)
-    local edits,highlights,passages={},{},{}
-    local total=0
     -- Page three contains the final edit and the first four highlights.
     for page=1,4 do
         local rows,current,pages=c:reviewPage(page,5)
@@ -391,32 +490,35 @@ test("Pending pages reach every change and highlight, uploads have independent l
         eq(pages,4)
         eq(#rows,page==4 and 2 or 5)
         for _,op in ipairs(rows) do
-            total=total+1
-            if op.field then
-                assert(not edits[op.id])
-                edits[op.id]=true
-            else
+            local id=op.field and op.id or op.passage
+            eq(expected[id],op.field and "edit" or "highlight")
+            expected[id]=nil
+            if not op.field then
                 eq(op.parent,d.id)
-                assert(not highlights[op.key])
-                highlights[op.key]=true
-                passages[op.passage]=true
+                assert(not keys[op.key])
+                keys[op.key]=true
             end
         end
     end
-    eq(total,17)
-    for i=1,11 do assert(edits[tostring(i)]) end
-    for _,mark in ipairs(marks) do assert(passages[mark.text]) end
-    local gets,creates=0,0
+    assert(not next(expected),"Missing pending item")
+    local server={}
     local r=sync(c,function(q)
-        if q.op=="highlight" then creates=creates+1 return {code=200,data={id="match"}} end
+        if q.op=="highlight" then
+            local id="mark-"..q.body.content
+            server[id]={id=id,category="highlight",parent_id=d.id,content=q.body.content,notes=""}
+            return {code=201,data={id=id}}
+        end
+        if q.op=="patch" then
+            server[q.id]=item(q.id,q.body)
+            return {code=200}
+        end
         eq(q.op,"get")
-        gets=gets+1
-        return listed({item(q.id,{location="archive"})})
-    end,{phase="changes",send=true,export=true})
-    eq(r.sent,10)
-    eq(gets,10)
-    eq(creates,5)
-    eq(c:status().edits,1)
+        return listed({server[q.id] or item(q.id)})
+    end,{phase="changes",send=true})
+    eq(r.sent,17)
+    eq(c:status().pending,0)
+    for i=1,11 do eq(server[tostring(i)].location,"archive") end
+    for _,mark in ipairs(marks) do eq(server["mark-"..mark.text].parent_id,d.id) end
     c:close()
 end)
 
@@ -432,7 +534,7 @@ test("Seen sync sends booleans and verifies Reader timestamps without changing p
         eq(c:detail(server.id).seen,seen)
         assert(c:edit(server.id,"seen",not seen))
         eq(c:detail(server.id).seen,not seen)
-        eq(#c:pendingEdits(false,true,10),0)
+        eq(#c:pendingDocuments(false,true),0)
         local calls={}
         local result=sync(c,function(q)
             calls[#calls+1]=q.op

@@ -29,8 +29,7 @@ end)
 
 if os.getenv("KOWISE_STRESS") then
     test("50,000 documents on disk stay searchable and restore page by ID after restart",function()
-        local path=os.getenv("KOWISE_TMPDIR").."/stress.db"
-        local c=catalog(path)
+        local c=helpers.disk()
         c.config:set("library","preview_limit",0)
         local at=os.clock()
         for batch=0,499 do
@@ -42,7 +41,7 @@ if os.getenv("KOWISE_STRESS") then
             c:ingest(page)
         end
         c:close()
-        c=catalog(path)
+        c=helpers.disk()
         collectgarbage("collect")
         local loaded=os.clock()
         local page=c:page({location="new",anchor="31207",size=5})
@@ -80,11 +79,16 @@ if os.getenv("KOWISE_STRESS") then
 end
 
 test("optional offline text search is literal, excludes media payloads and keeps Notebook as a separate scope",function()
-    local c=catalog(os.getenv("KOWISE_TMPDIR").."/index.db")
+    local c=helpers.disk()
     local h=helpers.machine(c)
     local f=h.files
     local d=item("search",{html_content="<p>Café near the shore</p><img src='http://omitted.invalid/secret'>"})
-    c:ingest({d})
+    -- Reader can send the child note before either parent.
+    c:ingest({{id="note-1",category="note",parent_id="mark-1",content="Cross reference"}})
+    c:ingest({d,{id="mark-1",category="highlight",parent_id=d.id,content="Passage"}})
+    eq(c:page({}).count,1)
+    eq(c:entries(d.id,1,5)[1].note,"Cross reference")
+    eq(c:page({within="notes",query="reference"}).count,1)
     assert(f:save(d))
     eq(c:page({query="shore"}).count,0)
     if c:hasFTS() then
@@ -105,19 +109,8 @@ test("optional offline text search is literal, excludes media payloads and keeps
     c:close()
 end)
 
-test("child notes arriving first appear with their highlight and never enter Library",function()
-    local c=catalog()
-    c:ingest({{id="note-1",category="note",parent_id="mark-1",content="Cross reference"}})
-    c:ingest({item("page"),{id="mark-1",category="highlight",parent_id="page",content="Passage"}})
-    eq(c:page({}).count,1)
-    eq(c:entries("page",1,5)[1].note,"Cross reference")
-    eq(c:page({within="notes",query="reference"}).count,1)
-    c:close()
-end)
-
 test("unchanged metadata skips writes and preserves pending tags and reversible archive after restart",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/offline-archive.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     local updated="2026-02-01T04:30:01Z"
     local rows={item("same1",{tags={"C","A","B"},updated_at=updated}),
         item("same2",{tags={"shortlist"},updated_at=updated})}
@@ -125,7 +118,7 @@ test("unchanged metadata skips writes and preserves pending tags and reversible 
     c:edit("same1","tags",{"Local"})
     c:edit("same2","location","archive")
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     local function changes() return c.db:one("SELECT total_changes() AS n").n end
     local before=changes()
     c:ingest(rows)

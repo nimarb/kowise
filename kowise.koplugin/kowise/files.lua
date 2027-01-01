@@ -141,11 +141,17 @@ end
 local function render(raw,stage,config,fetch)
     local media=fetch and config.budget>0 and require("kowise/media").new(fetch,config.budget)
     local image=media and function(url,bytes)return media:embed(url,bytes)end
-    local html,err,omitted=Content.article(raw,image,config.formatting,config.cap)
-    if media and media.paused then return {error="Paused"} end
-    if not html then return {error=err} end
-    if not write(stage,html) or size(stage)~=#html then return {error="Write failed"} end
+    local html,err,omitted,oversize=Content.article(raw,image,config.formatting,config.cap)
+    if media and media.paused then return {status="paused",error="Paused"} end
+    if not html then return {error=err,oversize=oversize} end
+    if not write(stage,html) or size(stage)~=#html then return {status="storage",error="Write failed"} end
     return {omitted=config.budget==0 and 0 or omitted,digest=digest(stage)}
+end
+
+-- A blocked download stays eligible. Only a permanent item failure calls fail().
+local function blocked(budget)
+    if budget then return nil,"Storage budget reached","budget" end
+    return nil,"Storage unavailable or low","storage"
 end
 
 function Files:save(raw,request,process)
@@ -159,9 +165,9 @@ function Files:save(raw,request,process)
         return self:fail(id,"Document type changed. Refresh library.")
     end
     local space=self.free()
-    if not space or space<272*1024*1024 then return self:fail(id,"Storage unavailable or low") end
+    if not space or space<272*1024*1024 then return blocked() end
     local room=self:remaining()
-    if room==0 then return nil,"Storage budget reached" end
+    if room==0 then return blocked(true) end
     local safe=math.min(room,space-256*1024*1024)
     local kind="html"
     local name=self.db:one("SELECT lower(hex(randomblob(16))) AS name").name
@@ -183,10 +189,11 @@ function Files:save(raw,request,process)
         local cap=math.min(original,safe)
         local result=request({op="raw",url=url,path=stage,cap=cap,
             label="Saving "..kind:upper()})
-        if result.reason=="Paused" then return nil,"Paused" end
+        -- One unavailable original must not block other downloads.
+        if result.status then return nil,result.reason or "Download interrupted",result.status end
         if (result.oversize or result.bytes and result.bytes>cap) and cap<original then
             os.remove(stage)
-            return nil,cap==room and "Storage budget reached" or "Storage unavailable or low"
+            return blocked(cap==room)
         end
         streamDigest=result.digest
         if result.code~=200 or not result.bytes or result.bytes>cap or size(stage)~=result.bytes or not Content.original(stage,kind)
@@ -201,14 +208,10 @@ function Files:save(raw,request,process)
         local function convert(fetch)return render(raw,stage,config,fetch)end
         local result
         if process then result=process("Preparing article",convert) else result=convert(request) end
-        if not result then return nil,"Paused" end
-        if result.error then
-            if result.error=="Paused" then return nil,result.error end
-            if result.error=="Article exceeds file size limit" and config.cap<article then
-                return nil,config.cap==room and "Storage budget reached" or "Storage unavailable or low"
-            end
-            return self:fail(id,result.error)
-        end
+        if not result then return nil,"Paused","paused" end
+        if result.status then return nil,result.error,result.status end
+        if result.oversize and config.cap<article then return blocked(config.cap==room) end
+        if result.error then return self:fail(id,result.error) end
         omitted,streamDigest=result.omitted,result.digest
     end
     local target=self.root.."/"..name.."."..kind
@@ -239,7 +242,7 @@ function Files:save(raw,request,process)
     self.db:query([[UPDATE files SET state='staged',bytes=?,digest=?,kind=?,target=?,media=? WHERE id=?]],
         size(stage),hash,kind,target,omitted,id)
     local ok,why=self:publish(id,true,process)
-    if coverPaused then return ok,"Paused" end
+    if coverPaused then return ok,"Paused","paused" end
     return ok,why
 end
 -- Freeze the preview's IDs and order. Explicit requests survive refreshes
@@ -328,7 +331,7 @@ function Files.checkBatch(rows,checks)
     return missing
 end
 
-function Files:verify(plan,worker,scope)
+function Files:verify(plan,worker,scope,checkpoint)
     local after,count,checked=plan.after or "",plan.failures or 0,plan.checked or 0
     repeat
         local filter=scope and " AND "..Selection.downloads(scope,self.c) or ""
@@ -338,25 +341,21 @@ function Files:verify(plan,worker,scope)
         if #rows==0 then break end
         local missing
         if worker then missing=worker(rows,checked) else missing=Files.checkBatch(rows,self.checks) end
-        if not missing then return count,"Paused" end
-        if not self.free() then return count,"Storage unavailable" end
-        if #missing>0 then
-            self.db:transaction(function()
-                for _,id in ipairs(missing) do
-                    local r=self.db:one("SELECT path FROM files WHERE id=? AND state='ready'",id)
-                    if r and size(r.path) then
-                        self:beginOpen(r.path,"Verification failed. Existing copy retained.")
-                    elseif r then
-                        self.db:query("UPDATE files SET state='missing',reason='File missing' WHERE id=?",id)
-                    end
+        if not missing then return count,{status="paused",message="Paused"} end
+        if not self.free() then return count,{status="storage",message="Storage unavailable"} end
+        self.db:transaction(function()
+            for _,id in ipairs(missing) do
+                local r=self.db:one("SELECT path FROM files WHERE id=? AND state='ready'",id)
+                if r and size(r.path) then
+                    self:beginOpen(r.path,"Verification failed. Existing copy retained.")
+                elseif r then
+                    self.db:query("UPDATE files SET state='missing',reason='File missing' WHERE id=?",id)
                 end
-            end)
-        end
-        after=rows[#rows].id
-        checked=checked+#rows
-        count=count+#missing
-        plan.after,plan.failures,plan.checked=after,count,checked
-        self.c:saveState("paused_job",plan)
+            end
+            after,count,checked=rows[#rows].id,count+#missing,checked+#rows
+            plan.after,plan.failures,plan.checked=after,count,checked
+            if checkpoint then checkpoint() end
+        end)
     until #rows<32
     return count,nil,checked
 end
@@ -384,7 +383,7 @@ function Files:removable(id,rotate,process)
     if size(r.path)~=r.bytes then return end
     if process then
         local result=process("Checking old download",function()return {digest=digest(r.path)}end)
-        if not result then return nil,"Paused" end
+        if not result then return nil,{status="paused",message="Paused"} end
         if result.digest~=r.digest or self.checks.protected(r.path,rotate) then return end
     elseif digest(r.path)~=r.digest then return end
     return r

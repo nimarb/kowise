@@ -18,7 +18,7 @@ require("userpatch").registerPatchPluginFunc("kowise",function(plugin)
         end
         if kind=="resume" then
             local plan=self.catalog:state("paused_job")
-            if plan and not require("kowise/operations").online(plan) then return start(self,w,kind,ids) end
+            if plan and not require("kowise/sync").online(plan) then return start(self,w,kind,ids) end
         end
         if w and kind=="sync" then w:push("sync") return end
         previewOnly(self)

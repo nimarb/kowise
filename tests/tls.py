@@ -62,8 +62,16 @@ if case=="library" or case=="limited" then
     local c=Catalog.open(path_db,true,settings)
     c.config:set("library","preview_limit",case=="limited" and 1 or 0)
     local f=Files.new(c,".",function()return 1000000000 end)
-    local result=Sync.new(c,Runner.new(c,request)):run({plan={phase="preview",scope="active"},files=f})
-    assert(not result.error and result.ready==1,result.error or "Failed to fetch article")
+    local function run(steps,send,progress)
+        local plan={scope="active",phase=steps[1]}
+        local sync=Sync.new({catalog=c,files=f},plan,Runner.new(c,request))
+        sync.send,sync.progress=send,progress
+        local stop=sync:advance(steps)
+        if stop then error(stop.message) end
+        return plan
+    end
+    local result=run({"preview","files"})
+    assert(result.ready==1,"Failed to fetch article")
     local sync=c:state("last_sync")
     if case=="limited" then
         assert(sync.truncated and not sync.boundary and sync.count==1)
@@ -75,23 +83,25 @@ if case=="library" or case=="limited" then
     assert(doc.progress==0.25)
     assert(f:verify({})==0)
     c:edit(doc.id,"location","archive")
+    c:edit(doc.id,"notes","Flight note")
     c.config:set("sync","reading_position",true)
     c:capture(path,nil,0.625)
     c:close()
     c=Catalog.open(path_db,true,settings)
     assert(c:page({location="archive",ready=true}).rows[1].id==doc.id)
-    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},send=true})
-    assert(result.sent==1 and c:status().edits==1,result.error or "Unconfirmed move")
+    result=run({"changes"},true)
+    assert(result.sent==2 and c:status().edits==1,"Unconfirmed move or note")
     assert(c:detail(doc.id).remote.location=="archive")
-    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},progress=true})
-    assert(result.sent==1 and c:status().edits==0,result.error or "Unconfirmed progress")
+    assert(c:detail(doc.id).remote.notes=="Flight note")
+    result=run({"changes"},false,true)
+    assert(result.sent==1 and c:status().edits==0,"Unconfirmed progress")
     assert(c:detail(doc.id).progress==0.625)
-    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="preview"},progress=true})
-    assert(not result.error and c:detail(doc.id).fraction==0.8,"Reader advance missing")
+    run({"preview","changes"},false,true)
+    assert(c:detail(doc.id).fraction==0.8,"Reader advance missing")
     assert(c:detail(doc.id).seen)
     c:edit(doc.id,"seen",false)
-    result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},send=true})
-    assert(result.sent==1 and c:status().edits==0,result.error or "Unconfirmed unseen status")
+    result=run({"changes"},true)
+    assert(result.sent==1 and c:status().edits==0,"Unconfirmed unseen status")
     assert(c:detail(doc.id).remote.seen==false and c:detail(doc.id).fraction==0.8)
     assert(Files.new(c,".",function()return 1000000000 end):readable(doc.id)==path)
     c:close()
@@ -190,12 +200,14 @@ commonName = supplied
                         if case in ("library", "limited"):
                             assert b"authorization: token dummy-test-token" in captured[-1]
                             opened = "2026-12-01T12:00:00Z" if i < 11 else None
-                            doc = dict(id="fixture", title="Flight", category="article", notes=None, parent_id=None,
+                            doc = dict(id="fixture", title="Flight", category="article", parent_id=None,
+                                       notes="Flight note" if i >= 4 else None,
                                        tags={"tag": {"name": "flight"}}, saved_at="2026-12-01T10:12:34Z",
                                        first_opened_at=opened, last_opened_at=opened,
                                        location="archive" if i >= 4 else "new",
                                        reading_progress=0.8 if i >= 8 else 0.625 if i == 7 else 0.25)
-                            patches = {3: {"location": "archive"}, 6: {"reading_progress": 0.625}, 10: {"seen": False}}
+                            patches = {3: {"location": "archive", "notes": "Flight note"},
+                                       6: {"reading_progress": 0.625}, 10: {"seen": False}}
                             if i in patches:
                                 assert captured[-1].startswith(b"patch /api/v3/update/fixture/ ")
                                 assert json.loads(payload) == patches[i]

@@ -92,6 +92,15 @@ test("plugin installs menu and actions, opens KOReader, captures marks and retur
     b.catalog:close()
 end)
 
+local function installBookStatus(h,d)
+    local summary={status="reading"}
+    h.ui.document={file=h.files:readable(d.id)}
+    h.ui.doc_settings={readSetting=function()return summary end}
+    h.ui.status={markBook=function(_,complete)assert(complete) summary.status="complete" end}
+    h.ui.saveSettings=function()h:onSaveSettings()end
+    return summary
+end
+
 test("end dialog edits tags outside the preview, marks read in place and returns separately",function()
     local c=catalog()
     local h=helpers.machine(c)
@@ -101,11 +110,7 @@ test("end dialog edits tags outside the preview, marks read in place and returns
     c.config:set("library","preview_limit",1)
     c.config:set("sync","airplane_mode",true)
     c:saveState("view",{location="later",anchor="old-copy",tag="filtered"})
-    local summary={status="reading"}
-    h.ui.document={file=h.files:readable(d.id)}
-    h.ui.doc_settings={readSetting=function()return summary end}
-    h.ui.status={markBook=function(_,complete)assert(complete) summary.status="complete" end}
-    h.ui.saveSettings=function()h:onSaveSettings()end
+    local summary=installBookStatus(h,d)
     h.ui.onHome=function()h:capture() h.home=true end
     local ui=require("ui/uimanager")
     local status={text_func=function()return summary.status=="complete" and "Mark as reading" or "Mark as finished" end}
@@ -161,11 +166,7 @@ test("marking read keeps the page and queues progress once",function()
     assert(h.files:save(d))
     c.config:set("sync","reading_position",true)
     c.config:set("reading","auto_archive",true)
-    local summary={status="reading"}
-    h.ui.document={file=h.files:readable(d.id)}
-    h.ui.doc_settings={readSetting=function()return summary end}
-    h.ui.status={markBook=function(_,complete)assert(complete) summary.status="complete" end}
-    h.ui.saveSettings=function()h:onSaveSettings()end
+    local summary=installBookStatus(h,d)
     h.ui.view={footer={percent_finished=0.42}}
     h.managed=c:managed(h.ui.document.file)
     h.positionBaseline=0.42

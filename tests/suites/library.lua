@@ -2,40 +2,6 @@ local helpers=...
 local test,eq,item,catalog,files=helpers.test,helpers.eq,helpers.item,helpers.catalog,helpers.files
 local sync,listed=helpers.sync,helpers.listed
 
-test("library preview limit is a real API ceiling across pages with duplicate items, Feed and annotations",function()
-    local c=catalog()
-    c.config:set("library","locations",{"inbox","later","archive","shortlist"})
-    c.config:set("library","preview_limit",3)
-    local calls=0
-    local outcome=sync(c,function(q)
-        calls=calls+1
-        eq(q.op,"list")
-        local url=require("kowise/transport").prepare(q,"test").url
-        local requested=tonumber(url:match("limit=(%d+)"))
-        eq(requested,3)
-        if calls==1 then
-            return listed({item("a"),item("feed",{location="feed"}),{id="h",category="highlight",parent_id="a"}},"b")
-        elseif calls==2 then
-            eq(q.cursor,"b")
-            return listed({item("a"),item("b",{location="archive"})},"c")
-        end
-        eq(calls,3)
-        eq(q.cursor,"c")
-        return listed({item("c",{location="later"}),item("overflow")},"many-more")
-    end)
-    eq(outcome.error,nil)
-    eq(calls,3)
-    eq(c:page({}).count,3)
-    eq(c:detail("overflow"),nil)
-    eq(c:detail("feed"),nil)
-    eq(#c:entries("a",1,5),1)
-    eq(c:state("last_sync").boundary,nil)
-    eq(c:state("last_sync").count,3)
-    eq(c:state("last_sync").truncated,true)
-    assert(not c:state("scan"))
-    c:close()
-end)
-
 test("refresh rolls the library forward while old copies, pending edits and pins remain accessible",function()
     local c=catalog()
     c.config:set("library","locations",{"inbox"})
@@ -100,7 +66,7 @@ test("a refresh rotates the oldest download within one metadata page",function()
     end
     eq(sync(c,api,{files=f}).ready,2)
     local oldest=assert(f:readable("article-002"))
-    eq(sync(c,api,{files=f,full=true}).ready,1)
+    eq(sync(c,api,{files=f,kind="refresh"}).ready,1)
     eq(io.open(oldest),nil)
     assert(f:readable("latest"))
     eq(calls,2)
@@ -111,8 +77,7 @@ test("a refresh rotates the oldest download within one metadata page",function()
 end)
 
 test("one sync fills both preview lists across mixed pages and keeps the unused tail for the next batch",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/mixed-pages.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     c.config:set("downloads","selection","manual")
     c.config:set("library","preview_limit",100)
     local calls={}
@@ -137,7 +102,7 @@ test("one sync fills both preview lists across mixed pages and keeps the unused 
     eq(c:page({location="feed"}).count,100)
     eq(c:detail("new5-13"),nil)
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     helpers.machine(c):start(nil,"load_next")
     eq(table.concat(calls,","),"1,2,3,4,5,feed,5")
     eq(c:page({location="all"}).count,10)
@@ -147,29 +112,45 @@ test("one sync fills both preview lists across mixed pages and keeps the unused 
     c:close()
 end)
 
-test("pages without any library items pause within a fixed budget and resume from disk",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/feed-skip.db"
-    local c=catalog(path)
+test("mixed pages pause after four empty pages, resume from disk and count only unique library items",function()
+    local c=helpers.disk()
     c.config:set("library","locations",{"inbox","later","archive","shortlist"})
-    c.config:set("library","preview_limit",2)
+    c.config:set("library","preview_limit",3)
     local calls=0
-    local outcome=sync(c,function(q)
+    local result=sync(c,function(q)
         calls=calls+1
         assert(calls<=4,"unbounded crawl")
         return listed({item("feed-"..calls,{location="feed"})},"cursor-"..calls)
     end)
     eq(calls,4)
-    assert(outcome.partial and not outcome.error)
+    eq(result.status,"paused")
     eq(c:state("last_sync"),nil)
     c:close()
-    c=catalog(path)
-    local final=sync(c,function(q)
-        eq(q.cursor,"cursor-4")
-        return listed({item("a"),item("b")},"endless")
+
+    c=helpers.disk()
+    local pages={
+        ["cursor-4"]=listed({item("a"),item("feed",{location="feed"}),{id="h",category="highlight",parent_id="a"}},"b"),
+        b=listed({item("a"),item("b",{location="archive"})},"c"),
+        c=listed({item("c",{location="later"}),item("overflow")},"more"),
+    }
+    result=sync(c,function(q)
+        eq(q.op,"list")
+        local url=helpers.transport.prepare(q,"test").url
+        eq(url:match("limit=(%d+)"),"3")
+        local page=assert(pages[q.cursor],"Unexpected cursor")
+        pages[q.cursor]=nil
+        return page
     end)
-    eq(final.error,nil)
-    eq(c:page({}).count,2)
-    eq(c:state("last_sync").boundary,nil)
+    eq(result.error,nil)
+    assert(not next(pages) and not c:state("scan"))
+    eq(c:page({}).count,3)
+    eq(c:detail("overflow"),nil)
+    eq(c:detail("feed"),nil)
+    eq(#c:entries("a",1,5),1)
+    local published=c:state("last_sync")
+    eq(published.boundary,nil)
+    eq(published.count,3)
+    assert(published.truncated)
     c:close()
 end)
 
@@ -236,32 +217,47 @@ test("filters and body selection use the last published set during a paused refr
     c:close()
 end)
 
-test("batch navigation loads only the next capped set and keeps local history across restart",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/batches.db"
-    local c=catalog(path)
+test("a crash after publishing a batch never skips a page or loses offline history",function()
+    local c=helpers.disk()
     c.config:set("library","locations",{"inbox"})
     c.config:set("library","preview_limit",2)
-    sync(c,function()return listed({item("a"),item("b")},"page-2")end)
-    c:edit("a","notes","stay local")
-    local requests=0
-    local result=sync(c,function(q)
-        requests=requests+1
+    local calls={}
+    helpers.transport.fetch=function(q)
         eq(q.op,"list")
-        eq(q.page_size,2)
-        eq(q.cursor,"page-2")
         eq(q.location,"new")
-        return listed({item("c"),item("d")},"page-3")
-    end,{next_batch=true,files=files(c),send=true})
-    eq(result.error,nil)
-    eq(c:page({}).rows[1].id,"c")
-    eq(requests,1)
-    c:close()
-    c=catalog(path)
-    result=sync(c,function(q)
+        eq(q.page_size,2)
+        calls[#calls+1]=q.cursor or "start"
+        if not q.cursor then return listed({item("a"),item("b")},"page-2") end
+        if q.cursor=="page-2" then return listed({item("c"),item("d")},"page-3") end
         eq(q.cursor,"page-3")
         return listed({item("e")})
-    end,{next_batch=true})
-    eq(result.error,nil)
+    end
+    local h=helpers.machine(c)
+    h:start(nil,"source")
+    c:edit("a","notes","stay local")
+
+    -- Lose power after the new page is visible but before clearing the plan.
+    local save=c.saveState
+    function c:saveState(key,value)
+        if key=="paused_job" and not value then error("power loss") end
+        save(self,key,value)
+    end
+    h:start(nil,"load_next")
+    eq(c:batchState().number,2)
+    eq(c:state("paused_job").kind,"load_next")
+    c:close()
+
+    c=helpers.disk()
+    h=helpers.machine(c)
+    h:resumeTransfer()
+    assert(h.transferResult.complete)
+    eq(c:state("paused_job"),nil)
+    eq(c:batchState().number,2)
+    eq(c:page({}).rows[1].id,"c")
+    eq(table.concat(calls,","),"start,page-2")
+    h:start(nil,"load_next")
+    assert(h.transferResult.complete)
+    eq(table.concat(calls,","),"start,page-2,page-3")
     eq(c:page({}).count,1)
     assert(not c:batchState().more)
     c.config:set("sync","airplane_mode",true)
@@ -295,7 +291,7 @@ test("oversized page, continuation across interruption, and expiration keep the 
     local r=sync(c,function(q)
         if q.cursor then return {code=0,reason="Paused"} end
         return page(q)
-    end,{next_batch=true})
+    end,{kind="load_next"})
     eq(r.error,"Paused")
     eq(c:page({}).rows[1].id,"a")
     eq(c:stepBatch(-1),false)
@@ -303,10 +299,10 @@ test("oversized page, continuation across interruption, and expiration keep the 
         eq(q.cursor,"later")
         eq(q.page_size,1)
         return listed({item("d")},"expired")
-    end)
+    end,{kind="load_next"})
     eq(c:page({}).rows[1].id,"c")
     eq(c:page({}).count,2)
-    r=sync(c,function()return {code=410}end,{next_batch=true})
+    r=sync(c,function()return {code=410}end,{kind="load_next"})
     assert(r.error:find("expired"))
     eq(c:page({}).rows[1].id,"c")
     assert(not c:batchState().more)
@@ -315,7 +311,7 @@ end)
 
 test("adding Later or Feed needs confirmation and loads only metadata when online",function()
     for _,location in ipairs({"later","feed"}) do
-        local c=catalog(os.getenv("KOWISE_TMPDIR").."/source-"..location..".db")
+        local c=helpers.disk(location)
         c.config:set("library","locations",{"inbox"})
         c.config:set("sync","local_changes",true)
         sync(c,function()return listed({item("a")})end)
@@ -350,8 +346,7 @@ test("adding Later or Feed needs confirmation and loads only metadata when onlin
 end)
 
 test("Later and Archive share one limit and resume independent cursors after restart",function()
-    local path=os.getenv("KOWISE_TMPDIR").."/both.db"
-    local c=catalog(path)
+    local c=helpers.disk()
     c.config:set("library","preview_limit",5)
     c.config:set("library","locations",{"archive","later"})
     local requests=0
@@ -379,15 +374,15 @@ test("Later and Archive share one limit and resume independent cursors after res
     end
     eq(sync(c,api).error,"Paused")
     c:close()
-    c=catalog(path)
+    c=helpers.disk()
     eq(sync(c,api).error,nil)
     eq(c:page({location="later"}).count,3)
     eq(c:page({location="archive"}).count,2)
     eq(c:page({}).count,5)
     eq(requests,3)
     c:close()
-    c=catalog(path)
-    eq(sync(c,api,{next_batch=true}).error,nil)
+    c=helpers.disk()
+    eq(sync(c,api,{kind="load_next"}).error,nil)
     eq(c:page({}).count,5)
     eq(requests,5)
     assert(not c:batchState().more)
@@ -426,7 +421,7 @@ test("unused location slots roll over and a one-item limit rotates between sourc
         return listed({item(k.."1",{location=k}),item(k.."2",{location=k})})
     end
     for i,id in ipairs({"later1","archive1","later2","archive2"}) do
-        eq(sync(c,overfull,{next_batch=i>1}).error,nil)
+        eq(sync(c,overfull,{kind=i>1 and "load_next" or "sync"}).error,nil)
         eq(c:page({}).count,1)
         eq(c:page({}).rows[1].id,id)
     end
