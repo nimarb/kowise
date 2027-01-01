@@ -270,9 +270,10 @@ test("local removal rechecks protections and releases only unmodified covers",fu
     eq(io.open(old,"rb"),nil)
     eq(c:detail(d.id).cover,nil)
     eq(f:usage(),baseline)
-    f:queue(d.id)
+    f:pin(d.id,true)
     eq(f:jobs("manual",1)[1].id,"delete")
     assert(f:save(d,dl))
+    f:pin(d.id,false)
     local current=c:detail(d.id).cover
     assert(current~=old)
     write(current,"changed")
@@ -280,6 +281,43 @@ test("local removal rechecks protections and releases only unmodified covers",fu
     assert(io.open(current,"rb")):close()
     eq(c:detail(d.id).cover,nil)
     eq(f:usage(),baseline)
+    c:close()
+end)
+
+test("rotation keeps unfinished and annotated copies and rechecks after hashing",function()
+    local c=helpers.disk()
+    c.config:set("downloads","archived_count",1)
+    local f=files(c)
+    local paths={}
+    for _,id in ipairs({"newest","reading","bookmark","highlight","unknown","finished","during"}) do
+        local d=item(id,{location="archive",html_content=id})
+        if id=="newest" then d.last_moved_at="2025-04-01T00:00:00Z" end
+        paths[id]=helpers.saved(c,d)
+        if id~="newest" and id~="during" then f:opened(paths[id]) end
+    end
+    c:capture(paths.reading,{},0.42)
+    c:capture(paths.bookmark,{{page=3}},1)
+    c:capture(paths.highlight,{{drawer="lighten",pos0="a",text="quote"}},1)
+    c:capture(paths.unknown,nil,1)
+    c:capture(paths.finished,{},1)
+    c:close()
+
+    c=helpers.disk()
+    f=files(c)
+    f.checks.protected=function(path,unmarked)return path==paths.finished and not unmarked end
+    local during=assert(f:removable("during"))
+    local removed=f:removeCopy(during,true,function(_,hash)
+        c:capture(paths.during,{{page=1}},1)
+        return hash()
+    end)
+    assert(not removed)
+    f:trim()
+    eq(c:detail("finished").state,"idle")
+    eq(io.open(paths.finished),nil)
+    for id,path in pairs(paths) do
+        if id~="finished" then eq(f:readable(id),path) end
+    end
+    eq(#c:pendingMarks(),1)
     c:close()
 end)
 

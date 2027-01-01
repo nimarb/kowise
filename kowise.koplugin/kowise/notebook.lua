@@ -59,6 +59,9 @@ return function(Catalog,str)
                         file.id,json.encode(base),json.encode(progress),now)
                 end
             end
+            -- KOReader also has page bookmarks that never become notebook entries.
+            -- Only an observed empty list makes this exact copy safe to rotate.
+            self:saveState("annotations:"..path,marks and #marks>0)
             if not marks then return end
             local seen={}
             for _,mark in ipairs(marks) do

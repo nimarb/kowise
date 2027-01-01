@@ -164,9 +164,9 @@ function Kowise:setToken(value,browser)
     end)
 end
 
-local function protectedFile(path,rotate)
+local function protectedFile(path,unmarked)
     if ffiUtil.realpath(path)~=path or lfs.attributes(path,"mode")~="file" then return true end
-    return not rotate and require("docsettings"):hasSidecarFile(path)
+    return not unmarked and require("docsettings"):hasSidecarFile(path)
 end
 function Kowise:connect()
     if self.catalog then return end
@@ -186,9 +186,9 @@ function Kowise:connect()
     end,{
         pdf=require("kowise/content").probePdf,
         provider=function(path)return require("document/documentregistry"):hasProvider(path)end,
-        protected=function(path,rotate)
+        protected=function(path,unmarked)
             if self.ui.document and self.ui.document.file==path then return true end
-            return Transfer.isOpen(path) or protectedFile(path,rotate)
+            return Transfer.isOpen(path) or protectedFile(path,unmarked)
         end,
     })
     self.catalog=c

@@ -101,10 +101,6 @@ end
 function steps.verify(sync)
     local files,plan=sync.files,sync.plan
     local scope=plan.kind=="prepare" and plan.scope or nil
-    if scope then
-        local stop=files:trim(sync.process)
-        if stop then return stop end
-    end
     local total=scope and files:counts(scope).ready or files:copyCount()
     local failed,stop,checked=files:verify(plan,function(rows,n)
         return Runner.task(sync.job,sync.active,{op="local",label="Verifying downloads: "..n.." checked",

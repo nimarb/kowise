@@ -17,16 +17,13 @@ return function(sync)
         plan.saving=nil
     end
     if plan.saving then count(sync.c:detail(plan.saving).state) end
-    if plan.kind=="prepare" and not plan.retried then
-        files:retry(scope,true)
-        plan.retried=true
+    if not list and not plan.filesStarted then
+        if plan.kind=="prepare" then files:retry(scope,true)
+        else files:clearCompletedPriorities() end
+        plan.filesStarted=true
         sync:checkpoint()
     end
     local cap=sync.c.config.library.preview_limit
-    -- Keep a one-off download readable until the next sync.
-    local keep=list and #list==1 and list[1]
-    local err=files:trim(sync.process,nil,keep)
-    if err then return err end
     local remaining=list and #list or files:counts(scope).eligible
     local completed=plan.ready+plan.failed
     local total=list and #list or completed+remaining
@@ -41,7 +38,7 @@ return function(sync)
         end
         if status=="budget" then
             local before=files:usage()
-            local stopped=files:trim(sync.process,raw.id,keep)
+            local stopped=files:trim(sync.process)
             if stopped then return stopped end
             if files:usage()<before then
                 files:recover()
@@ -53,7 +50,6 @@ return function(sync)
             completed,remaining=completed+1,remaining-1
         end
         if status then return {status=status,message=reason} end
-        if ok then return files:trim(sync.process,nil,keep,job.location) end
     end
     local tried={}
     local function batchScan(job)
@@ -133,14 +129,15 @@ return function(sync)
                 if stop then return stop end
             end
         end
-        return
+    else
+        while remaining>0 do
+            local job=files:jobs(scope,1)[1]
+            if not job then break end
+            local scan=batchScan(job)
+            local stop
+            if scan then stop=batches(job.location,scan) else stop=single(job) end
+            if stop then return stop end
+        end
     end
-    while remaining>0 do
-        local job=files:jobs(scope,1)[1]
-        if not job then return end
-        local scan=batchScan(job)
-        local stop
-        if scan then stop=batches(job.location,scan) else stop=single(job) end
-        if stop then return stop end
-    end
+    return files:trim(sync.process)
 end

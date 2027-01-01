@@ -197,20 +197,21 @@ test("limits persist independently and source and full inventory changes need ap
     c:close()
 end)
 
-test("downloads resume in approved order without fetching other queued copies or uploading edits",function()
+test("requested downloads survive resume and expire on the next fresh sync",function()
     local c=helpers.disk()
     local h=helpers.machine(c)
     local f=h.files
-    local saved=item("b",{html_content="Body"})
+    c.config:set("downloads","recent_count",1)
+    local saved=item("b",{html_content="Body",saved_at="2025-03-02T00:00:00Z"})
     c:ingest({item("a"),saved,item("c"),item("d"),item("e"),item("f"),item("g")})
     assert(f:save(saved))
-    c.config:set("sync","local_changes",true)
     c:edit("b","notes","unsent")
     eq(#f:jobs("manual",3),0)
     f:enqueue({"g","f"})
     eq(table.concat(ids(f:jobs("manual",3)),","),"g,f")
     local requests={}
     helpers.transport.fetch=function(q)
+        if q.op=="list" or q.op=="tags" then return helpers.listed({}) end
         requests[#requests+1]=q.op.."/"..q.id
         if #requests==2 then return {code=0,reason="Paused"} end
         return helpers.listed({item(q.id,{html_content="Body"})})
@@ -227,9 +228,24 @@ test("downloads resume in approved order without fetching other queued copies or
     local w=widget(c,f,h)
     w:requestDownload(c:detail("e"))
     eq(table.concat(requests,","),"body/e")
-    assert(f:readable("e"))
+    eq(f:copyCount(),5)
     eq(table.concat(ids(f:jobs("manual",3)),","),"g,f")
     eq(c:detail("b").pending,1)
+    c.config:set("sync","local_changes",false)
+    c.config:set("downloads","selection","manual")
+    requests={}
+    h:start(nil,"sync")
+    assert(h.transferResult.resumable and f:readable("g"))
+    c:close()
+    c=helpers.disk()
+    h=helpers.machine(c)
+    h:resumeTransfer()
+    eq(table.concat(requests,","),"body/g,body/f,body/f")
+    eq(h.files:copyCount(),3)
+    assert(h.files:readable("g") and h.files:readable("f"))
+    h:start(nil,"sync")
+    eq(h.files:copyCount(),1)
+    assert(h.files:readable("b"))
     c:close()
 end)
 
