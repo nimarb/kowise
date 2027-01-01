@@ -66,8 +66,6 @@ KOWise moves the starter file to `koreader/settings/kowise.json` on first use. Y
 | `sync.local_changes` | `true` | Send moves, seen status, tags, article notes, highlights and their notes to Reader on sync. |
 | `sync.reading_position` | `false` | Sync the furthest reading position both ways for articles and EPUBs. PDF progress stays local. |
 
-When at least ten automatic downloads share a location, KOWise can fetch five articles per request. A page may include articles outside your selection. KOWise saves only eligible copies. With download or preview limits in place, it switches to individual requests if a page contains fewer than two matches. Manual downloads always use individual requests.
-
 ### Filtering the library
 
 You can tap the page number to jump to a page. Hold **Sync** and choose **Unsynced Changes** to inspect changes.
