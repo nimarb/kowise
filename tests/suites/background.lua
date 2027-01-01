@@ -83,12 +83,19 @@ test("changing a queued edit while Reader is being checked prevents a stale writ
     local d=item("edit-while-syncing")
     c:ingest({d})
     c:edit(d.id,"location","archive")
+    c:edit(d.id,"notes","send this")
     local r=sync(c,function(q)
+        if q.op=="patch" then
+            eq(q.body.location,nil)
+            eq(q.body.notes,"send this")
+            d.notes=q.body.notes
+            return {code=200}
+        end
         eq(q.op,"get")
-        c:edit(d.id,"location","later")
+        if d.notes=="" then c:edit(d.id,"location","later") end
         return listed({d})
     end,{phase="changes",send=true})
-    eq(r.sent,0)
+    eq(r.sent,1)
     eq(c:detail(d.id).location,"later")
     eq(helpers.firstChange(c).state,"queued")
     c:close()
@@ -224,7 +231,7 @@ test("a local deletion while the highlight is being created suppresses its note"
     end,{phase="changes",export=true})
     eq(c:entries(d.id,1,5)[1].status,"local")
     eq(c:entries(d.id,1,5)[1].has_anchor,0)
-    eq(#c:pendingMarks(5),0)
+    eq(#c:pendingMarks(),0)
     c:close()
 end)
 
@@ -254,7 +261,7 @@ test("pause before dispatch leaves a throttled highlight eligible and never post
     eq(attempts,1)
     eq(r.error,"Paused")
     eq(c:entries(d.id,1,5)[1].status,"queued")
-    eq(#c:pendingMarks(5),1)
+    eq(#c:pendingMarks(),1)
     c:close()
 end)
 

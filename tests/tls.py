@@ -75,14 +75,16 @@ if case=="library" or case=="limited" then
     assert(doc.progress==0.25)
     assert(f:verify({})==0)
     c:edit(doc.id,"location","archive")
+    c:edit(doc.id,"notes","Flight note")
     c.config:set("sync","reading_position",true)
     c:capture(path,nil,0.625)
     c:close()
     c=Catalog.open(path_db,true,settings)
     assert(c:page({location="archive",ready=true}).rows[1].id==doc.id)
     result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},send=true})
-    assert(result.sent==1 and c:status().edits==1,result.error or "Unconfirmed move")
+    assert(result.sent==2 and c:status().edits==1,result.error or "Unconfirmed move or note")
     assert(c:detail(doc.id).remote.location=="archive")
+    assert(c:detail(doc.id).remote.notes=="Flight note")
     result=Sync.new(c,Runner.new(c,request)):run({plan={phase="changes"},progress=true})
     assert(result.sent==1 and c:status().edits==0,result.error or "Unconfirmed progress")
     assert(c:detail(doc.id).progress==0.625)
@@ -190,12 +192,14 @@ commonName = supplied
                         if case in ("library", "limited"):
                             assert b"authorization: token dummy-test-token" in captured[-1]
                             opened = "2026-12-01T12:00:00Z" if i < 11 else None
-                            doc = dict(id="fixture", title="Flight", category="article", notes=None, parent_id=None,
+                            doc = dict(id="fixture", title="Flight", category="article", parent_id=None,
+                                       notes="Flight note" if i >= 4 else None,
                                        tags={"tag": {"name": "flight"}}, saved_at="2026-12-01T10:12:34Z",
                                        first_opened_at=opened, last_opened_at=opened,
                                        location="archive" if i >= 4 else "new",
                                        reading_progress=0.8 if i >= 8 else 0.625 if i == 7 else 0.25)
-                            patches = {3: {"location": "archive"}, 6: {"reading_progress": 0.625}, 10: {"seen": False}}
+                            patches = {3: {"location": "archive", "notes": "Flight note"},
+                                       6: {"reading_progress": 0.625}, 10: {"seen": False}}
                             if i in patches:
                                 assert captured[-1].startswith(b"patch /api/v3/update/fixture/ ")
                                 assert json.loads(payload) == patches[i]

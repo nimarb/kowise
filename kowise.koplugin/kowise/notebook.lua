@@ -6,10 +6,14 @@ return function(Catalog,str)
         return self.db:one([[SELECT key FROM notebook WHERE parent=? AND passage=? AND key!=?
             AND status!='remote' LIMIT 1]],entry.parent,entry.passage,entry.key)~=nil
     end
-    function Catalog:pendingMarks(limit)
+    function Catalog:pendingMarks()
+        -- An interrupted create might already have reached Reader.
         self.db:query("UPDATE notebook SET status='review' WHERE status='sending'")
-        return self.db:query([[SELECT * FROM notebook WHERE status IN ('queued','note')
-            ORDER BY changed,key LIMIT ?]],limit)
+        return self.db:query([[SELECT key FROM notebook WHERE status IN ('queued','note')
+            ORDER BY changed,key]])
+    end
+    function Catalog:pendingMark(key)
+        return self.db:one("SELECT * FROM notebook WHERE key=? AND status IN ('queued','note')",key)
     end
     local function anchor(pos)
         if type(pos)~="table" then return tostring(pos) end

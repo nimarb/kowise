@@ -60,6 +60,59 @@ test("resume only allows uploads enabled both at start and at resume",function()
     c:close()
 end)
 
+test("a throttled PATCH resumes after restart and rechecks every field before sending",function()
+    local path=os.getenv("KOWISE_TMPDIR").."/throttled-edits.db"
+    local c=catalog(path)
+    c.config:set("downloads","selection","manual")
+    local d=item("throttled")
+    c:ingest({d})
+    c:edit(d.id,"location","archive")
+    c:edit(d.id,"notes","Kindle")
+    local patches,gets=0,0
+    helpers.transport.fetch=function(q)
+        if q.op=="list" then return listed({}) end
+        if q.op=="tags" then return listed({}) end
+        if q.op=="get" then
+            gets=gets+1
+            return listed({d})
+        end
+        eq(q.op,"patch")
+        patches=patches+1
+        eq(q.body.location,"archive")
+        if patches==1 then
+            eq(q.body.notes,"Kindle")
+            return {code=429,retry=91}
+        end
+        eq(q.body.notes,nil)
+        d.location=q.body.location
+        return {code=200}
+    end
+    local h=machine(c)
+    h:start(nil,"sync")
+    assert(h.transferResult.resumable)
+    eq(c:state("paused_job").phase,"changes")
+    eq(c:status().waiting,2)
+    eq(c:status().review,0)
+    c:close()
+    c=catalog(path)
+    h=machine(c)
+    h:resumeTransfer()
+    assert(h.transferResult.resumable)
+    eq(gets,1)
+    eq(patches,1)
+    c:saveState("cooldown",os.time()-1)
+    d.notes="edited during cooldown"
+    h:resumeTransfer()
+    eq(gets,3)
+    eq(patches,2)
+    eq(c:status().waiting,0)
+    eq(c:status().review,1)
+    eq(c:state("paused_job"),nil)
+    eq(c:state("last_success"),nil)
+    assert(h.transferResult.text:match("1 for review"))
+    c:close()
+end)
+
 test("tag sync resumes after restart without reloading articles or losing cached names",function()
     local path=os.getenv("KOWISE_TMPDIR").."/tag-sync.db"
     local c=catalog(path)

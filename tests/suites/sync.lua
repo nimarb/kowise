@@ -33,6 +33,75 @@ test("unlimited pages checkpoint atomically, restart follows the cursor, never p
     c:close()
 end)
 
+test("one document check, PATCH and readback isolate conflicts and verify each changed field",function()
+    local json=require("dkjson")
+    local c=catalog()
+    local d=item("combined",{tags={"old"},notes="original",first_opened_at="2026-03-01T04:30:01Z"})
+    c:ingest({d})
+    c:edit(d.id,"location","archive")
+    c:edit(d.id,"tags",{"kindle"})
+    c:edit(d.id,"notes","local")
+    c:edit(d.id,"seen",false)
+    d.notes="phone"
+    d.tags={"old","phone"}
+    local calls={}
+    local r=sync(c,function(q)
+        calls[#calls+1]=q.op
+        eq(q.id,d.id)
+        if q.op=="get" then return listed({d}) end
+        eq(q.op,"patch")
+        eq(q.body.notes,nil)
+        eq(q.body.seen,false)
+        eq(q.body.location,"archive")
+        eq(table.concat(q.body.tags,","),"kindle,phone")
+        d.tags=q.body.tags
+        d.first_opened_at,d.last_opened_at=json.null,json.null
+        d.location="later"
+        return {code=200}
+    end,{phase="changes",send=true})
+    eq(table.concat(calls,","),"get,patch,get")
+    eq(r.sent,2)
+    eq(c:status().review,2)
+    eq(c:status().waiting,0)
+    eq(c:change(d.id,"notes").observed,'"phone"')
+    eq(c:change(d.id,"location").observed,'"later"')
+    c:close()
+end)
+
+test("a lost grouped response is reconciled field by field without replay",function()
+    local c=catalog()
+    local d=item("lost")
+    c:ingest({d})
+    c:edit(d.id,"notes","Kindle")
+    c:edit(d.id,"location","archive")
+    c:edit(d.id,"tags",{"test"})
+    d.tags=require("dkjson").null
+    local options={phase="changes",send=true}
+    local r=sync(c,function(q)
+        if q.op=="get" then return listed({d}) end
+        eq(q.op,"patch")
+        eq(q.body.tags,nil)
+        eq(q.body.notes,"Kindle")
+        eq(q.body.location,"archive")
+        d.location=q.body.location
+        d.notes="later edit"
+        return {code=0,reason="Lost response"}
+    end,options)
+    eq(r.error,"Lost response")
+    eq(c:change(d.id,"tags").state,"review")
+    eq(c:change(d.id,"location").state,"sending")
+    eq(c:change(d.id,"notes").sent,'"Kindle"')
+    r=sync(c,function(q)
+        eq(q.op,"get")
+        return listed({d})
+    end,options)
+    eq(r.sent,1)
+    eq(c:change(d.id,"location"),nil)
+    eq(c:change(d.id,"notes").state,"review")
+    eq(c:status().review,2)
+    c:close()
+end)
+
 test("conflicting and stale moves wait for review while independent tag edits merge",function()
     local c=catalog()
     c:ingest({item("a",{tags={"old"}})})
@@ -53,7 +122,7 @@ test("conflicting and stale moves wait for review while independent tag edits me
     eq(c:status().edits,1)
     eq(helpers.firstChange(c).state,"review")
     eq(c:detail("a").location,"archive")
-    c:resolve("a","location",false)
+    assert(c:resolve(helpers.firstChange(c),false))
     eq(c:detail("a").location,"later")
 
     local d=item("guard",{updated_at="2026-03-01T04:30:01Z"})
@@ -259,6 +328,48 @@ test("notebook captures only managed highlights, retries cannot create a duplica
     c:close()
 end)
 
+test("throttling during highlight creation, note upload and verification preserves the child ID",function()
+    local c=catalog()
+    local f=files(c)
+    local d=item("throttled-mark",{html_content="Text"})
+    c:ingest({d})
+    assert(f:save(d))
+    c:capture(f:readable(d.id),{{text="Text",pos0="a",drawer="lighten",note="Local note"}})
+    local child={id="child",category="highlight",parent_id=d.id,content="Text",notes=""}
+    local posts,patches,reads=0,0,0
+    local function api(q)
+        if q.op=="highlight" then
+            posts=posts+1
+            if posts==1 then return {code=429} end
+            return {code=201,data={id=child.id}}
+        end
+        eq(q.id,child.id)
+        if q.op=="get" then
+            reads=reads+1
+            if reads==3 then return {code=429} end
+            return listed({child})
+        end
+        eq(q.op,"patch")
+        patches=patches+1
+        if patches==1 then return {code=429} end
+        child.notes=q.body.notes
+        return {code=200}
+    end
+    local options={phase="changes",export=true}
+    for _,state in ipairs({"queued","note","note"}) do
+        assert(sync(c,api,options).error)
+        local mark=c:entries(d.id,1,1)[1]
+        eq(mark.status,state)
+        if state=="note" then eq(mark.external_id,child.id) end
+    end
+    eq(sync(c,api,options).sent,1)
+    eq(child.notes,"Local note")
+    eq(posts,2)
+    eq(patches,2)
+    eq(c:status().pending,0)
+    c:close()
+end)
+
 test("request budget survives restart, observes server cooldown, closes DB before work and decodes in parent",function()
     local Runner=require("kowise/runner")
     local path=os.getenv("KOWISE_TMPDIR").."/throttle.db"
@@ -361,13 +472,12 @@ test("highlight notes require the exact passage on preflight and after sending",
     end
 end)
 
-test("Pending pages reach every change and highlight, uploads have independent limits",function()
+test("pending pages and a single sync reach every enabled change and highlight",function()
     local c=catalog()
     local f=files(c)
     local d=item("bookmarks",{html_content="test"})
     c:ingest({d})
     assert(f:save(d))
-    -- One more of each than a single upload can send.
     for i=1,11 do
         local id=tostring(i)
         c:ingest({item(id)})
@@ -406,17 +516,24 @@ test("Pending pages reach every change and highlight, uploads have independent l
     eq(total,17)
     for i=1,11 do assert(edits[tostring(i)]) end
     for _,mark in ipairs(marks) do assert(passages[mark.text]) end
-    local gets,creates=0,0
+    local server={}
     local r=sync(c,function(q)
-        if q.op=="highlight" then creates=creates+1 return {code=200,data={id="match"}} end
+        if q.op=="highlight" then
+            local id="mark-"..q.body.content
+            server[id]={id=id,category="highlight",parent_id=d.id,content=q.body.content,notes=""}
+            return {code=201,data={id=id}}
+        end
+        if q.op=="patch" then
+            server[q.id]=item(q.id,q.body)
+            return {code=200}
+        end
         eq(q.op,"get")
-        gets=gets+1
-        return listed({item(q.id,{location="archive"})})
+        return listed({server[q.id] or item(q.id)})
     end,{phase="changes",send=true,export=true})
-    eq(r.sent,10)
-    eq(gets,10)
-    eq(creates,5)
-    eq(c:status().edits,1)
+    eq(r.sent,17)
+    eq(c:status().pending,0)
+    for i=1,11 do eq(server[tostring(i)].location,"archive") end
+    for _,mark in ipairs(marks) do eq(server["mark-"..mark.text].parent_id,d.id) end
     c:close()
 end)
 
@@ -432,7 +549,7 @@ test("Seen sync sends booleans and verifies Reader timestamps without changing p
         eq(c:detail(server.id).seen,seen)
         assert(c:edit(server.id,"seen",not seen))
         eq(c:detail(server.id).seen,not seen)
-        eq(#c:pendingEdits(false,true,10),0)
+        eq(#c:pendingDocuments(false,true),0)
         local calls={}
         local result=sync(c,function(q)
             calls[#calls+1]=q.op

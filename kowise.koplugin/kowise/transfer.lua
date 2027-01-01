@@ -96,7 +96,7 @@ local function finish(job,ok,result)
     elseif result.message then message=result.message
     elseif job.batch then message="Previews loaded"
     else
-        message=("Sync complete: %d saved, %d failed, %d confirmed"):format(result.ready,result.failed,result.sent)
+        message=("%d saved, %d failed, %d confirmed"):format(result.ready,result.failed,result.sent)
     end
     local complete=ok and not job.cancelled and not result.error and not result.partial
     local resumable=job.plan and (job.cancelled or ok and (result.partial or result.error=="Storage budget reached"
@@ -105,9 +105,20 @@ local function finish(job,ok,result)
         local saved=pcall(function()
             local c=job.catalog
             if not resumable then c:saveState("paused_job",nil) end
+            local normal=job.plan.kind=="sync" or job.plan.kind=="refresh"
+            local success=false
+            if normal and complete then
+                local status=c:status()
+                success=result.failed==0 and status.pending==0
+                if status.pending>0 then
+                    message=message..(", %d waiting, %d for review"):format(status.waiting,status.review)
+                elseif not result.message then
+                    message="Sync complete: "..message
+                end
+            end
             local record={time=os.time(),kind=job.plan.kind,message=message}
             c:saveState("last_transfer",record)
-            if complete and result.failed==0 and (job.plan.kind=="sync" or job.plan.kind=="refresh") then c:saveState("last_success",record) end
+            if success then c:saveState("last_success",record) end
             if complete and result.path then c:saveState("last_export",result.path) end
         end)
         if not saved then

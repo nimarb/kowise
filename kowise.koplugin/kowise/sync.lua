@@ -174,24 +174,23 @@ function Sync:run(options)
         phase("changes")
     end
     if options.progress then
-        local id=self.c:positionOutsideWindow(options.current)
+        local id=self.c:positionOutsideWindow(options.current,options.send)
         if id then
             local _,err=self:refresh(id)
             if err then result.error=err return result end
         end
     end
     if options.send or options.progress then
-        local remaining=10-(plan.edits or 0)
-        for _,op in ipairs(self.c:pendingEdits(options.send,options.progress,remaining)) do
-            local err=self:send(op,result)
-            if err then result.error=err return result end
-            plan.edits=(plan.edits or 0)+1
-            self.c:saveState("paused_job",plan)
+        for _,doc in ipairs(self.c:pendingDocuments(options.send,options.progress)) do
+            result.error=self:send(doc.id,options,result)
+            if result.error then return result end
         end
     end
     if options.export then
-        local err=self:export(result,plan)
-        if err then result.error=err return result end
+        for _,mark in ipairs(self.c:pendingMarks()) do
+            result.error=self:exportMark(mark.key,result)
+            if result.error then return result end
+        end
     end
     if options.files then
         phase("files")
@@ -224,9 +223,13 @@ function Sync:refresh(id)
     return current
 end
 
-function Sync:send(op,result)
-    local current,err=self:refresh(op.id)
-    if err then return err end
+local function matches(field,observed,expected)
+    if observed=="null" then return false end
+    if field=="reading_progress" then return tonumber(observed)>=tonumber(expected)-0.000001 end
+    return observed==expected
+end
+
+function Sync:prepareChange(op,current,result)
     if not self.c:matchesChange(op) then return end
     local value=current and current[op.field]
     local observed=json.encode(value)
@@ -234,19 +237,17 @@ function Sync:send(op,result)
         self.c:setChange(op,"review",reason,observed)
     end
     local function confirm()
-        self.c:confirmChange(op,current[op.field])
+        self.c:confirmChange(op,value)
         result.sent=result.sent+1
     end
     if value==nil then return review("Reader value unavailable or outdated") end
-    if observed==(op.sent or op.wanted) then return confirm() end
-    local desired=json.decode(op.wanted)
-    local progress=op.field=="reading_progress"
-    if progress and value>=desired-0.000001 then return confirm() end
+    if matches(op.field,observed,op.sent or op.wanted) then return confirm() end
     if op.state=="sending" then return review("Previous request could not be verified") end
+    local desired=json.decode(op.wanted)
     if op.field=="tags" and op.base~="null" then
         desired=mergeTags(json.decode(op.base),desired,value)
         if observed==json.encode(desired) then return confirm() end
-    elseif progress then
+    elseif op.field=="reading_progress" then
         -- Both readers may have advanced offline. Keep the further position,
         -- but don't undo an explicit reset on Reader without review.
         if value<json.decode(op.base)-0.000001 then return review("Reader moved back") end
@@ -254,20 +255,51 @@ function Sync:send(op,result)
         return review("Changed on another device")
     end
 
-    local sent=json.encode(desired)
-    self.c:setChange(op,"sending",nil,observed,sent)
-    local response=self.request({op="patch",id=op.id,body={[op.field]=desired},label="Sending "..op.field})
-    if response.unstarted then self.c:unsent(op) return response.reason end
-    if response.code~=200 then
-        if response.code==400 or response.code==404 then return review("Reader rejected the edit") end
-        return response.reason or "Change awaiting verification"
-    end
-    current,err=self:refresh(op.id)
+    return desired
+end
+
+function Sync:send(id,options,result)
+    local c=self.c
+    local edits=c:pendingEdits(id,options.send,options.progress)
+    if #edits==0 then return end
+    local current,err=self:refresh(id)
     if err then return err end
-    observed=json.encode(current and current[op.field])
-    if observed==sent or progress and current and current.reading_progress
-        and current.reading_progress>=desired-0.000001 then return confirm() end
-    review("Reader returned a different value")
+    local body={}
+    for _,op in ipairs(edits) do
+        body[op.field]=self:prepareChange(op,current,result)
+    end
+    if not next(body) then return end
+
+    c:beginSend(id,body,current)
+    local response=self.request({op="patch",id=id,body=body,label="Sending changes"})
+    if response.unstarted or response.code==429 then
+        c:unsent(id,body)
+        return response.reason or "Upload paused"
+    end
+    if response.code==400 or response.code==404 then
+        for field in pairs(body) do
+            c:setChange({id=id,field=field},"review","Reader rejected the edit",json.encode(current[field]))
+        end
+        return
+    end
+    if response.code~=200 then
+        -- A lost response may have reached Reader. Leave the exact values
+        -- in 'sending' so the next sync checks them before any new write.
+        return response.reason or "Changes awaiting verification"
+    end
+    current,err=self:refresh(id)
+    if err then return err end
+    for field,desired in pairs(body) do
+        local op={id=id,field=field}
+        local value=current and current[field]
+        local observed=json.encode(value)
+        if matches(field,observed,json.encode(desired)) then
+            c:confirmChange(op,value)
+            result.sent=result.sent+1
+        else
+            c:setChange(op,"review","Reader returned a different value",observed)
+        end
+    end
 end
 
 local bodyPageSize=5
@@ -409,10 +441,10 @@ function Sync:download(options,result)
     end
 end
 
-function Sync:exportMark(entry,result)
+function Sync:exportMark(key,result)
     local c=self.c
-    -- A previous request may have yielded while this entry was edited.
-    if not c:matchesMark(entry) then return end
+    local entry=c:pendingMark(key)
+    if not entry then return end
     local function review()
         c:markStatus(entry.key,"review")
     end
@@ -422,7 +454,10 @@ function Sync:exportMark(entry,result)
         c:markStatus(entry.key,"sending")
         local r=self.request({op="highlight",body={parent_id=entry.parent,content=entry.passage},
             label="Sending highlight",stillValid=function()return c:matchesMark(entry,true)end})
-        if r.unstarted then c:markStatus(entry.key,"queued") return r.reason end
+        if r.unstarted or r.code==429 then
+            c:markStatus(key,"queued")
+            return r.reason or "Upload paused"
+        end
         if (r.code~=200 and r.code~=201) or not r.data or type(r.data.id)~="string" then
             review()
             if r.code~=400 then return r.reason or "Highlight needs review" end
@@ -455,8 +490,13 @@ function Sync:exportMark(entry,result)
             c:markStatus(entry.key,"sending")
             local r=self.request({op="patch",id=id,body={notes=entry.note},label="Sending highlight note",
                 stillValid=function()return c:matchesMark(entry,true)end})
-            if r.unstarted then c:markStatus(entry.key,"note") return r.reason end
+            if r.unstarted or r.code==429 then
+                c:markStatus(key,"note")
+                return r.reason or "Upload paused"
+            end
             if r.code~=200 then review() return r.reason or "Highlight needs review" end
+            -- A throttled verification must resume with a read of this child.
+            c:markStatus(key,"note",id,entry.note)
             current,err=read()
             if err then return err end
         end
@@ -464,17 +504,6 @@ function Sync:exportMark(entry,result)
             c:markStatus(entry.key,"sent",id,current)
             result.sent=result.sent+1
         else review() end
-    end
-end
-
-function Sync:export(result,plan)
-    -- A child may have been accepted even when KOReader was killed before receipt.
-    local remaining=5-(plan.marks or 0)
-    for _,entry in ipairs(self.c:pendingMarks(remaining)) do
-        local err=self:exportMark(entry,result)
-        if err then return err end
-        plan.marks=(plan.marks or 0)+1
-        self.c:saveState("paused_job",plan)
     end
 end
 

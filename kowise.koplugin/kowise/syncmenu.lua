@@ -35,12 +35,18 @@ return function(Browser,row,scopes)
         return changesTitle,rows,page,pages
     end
     function Browser:review(op)
+        op=self.catalog:change(op.id,op.field)
+        if not op then return "Change details",{row("Change already resolved")} end
         local rows={row("Compare "..op.field,op.reason or op.state,function()
             self:text("Compare changes",self.catalog:detail(op.id).title.."\n\nOriginal\n"..op.base..
                 "\n\nKindle\n"..op.wanted.."\n\nReader\n"..(op.observed or "Not checked"))
         end)}
         local function resolve(keep)
-            self.catalog:resolve(op.id,op.field,keep)
+            if not self.catalog:resolve(op,keep) then
+                self:rebuild()
+                self.host:notice("This change was updated. Check the latest values before deciding.")
+                return
+            end
             self:onBack()
         end
         if op.state=="review" then

@@ -2,7 +2,7 @@ local json=require("dkjson")
 
 return function(Catalog,str,tagNames)
     local destinations={new=true,later=true,archive=true}
-    local function pendingChange(self,id,field)
+    function Catalog:change(id,field)
         return self.db:one("SELECT * FROM changes WHERE id=? AND field=?",id,field)
     end
 
@@ -28,7 +28,7 @@ return function(Catalog,str,tagNames)
             or (field=="tags" and type(value)=="table"),"unsupported change")
         return self.db:transaction(function()
             local d=assert(self:detail(id))
-            local pending=pendingChange(self,id,field)
+            local pending=self:change(id,field)
             if pending and pending.state~="queued" then return false end
             if field=="tags" then value=assert(tagNames(value)) end
             -- The editor may have stayed open through a metadata refresh. Keep
@@ -59,7 +59,7 @@ return function(Catalog,str,tagNames)
         self.db:transaction(function()
             for _,id in ipairs(ids) do
                 local d=self:detail(id)
-                local pending=pendingChange(self,id,field)
+                local pending=self:change(id,field)
                 if not d or pending and pending.state~="queued" then
                     skipped[#skipped+1]=(d and d.title or id)..": unavailable or awaiting review"
                 else
@@ -84,7 +84,7 @@ return function(Catalog,str,tagNames)
             self:saveState("undo",nil)
             for _,op in ipairs(undo) do
                 local d=self:detail(op.id)
-                local pending=pendingChange(self,op.id,op.field)
+                local pending=self:change(op.id,op.field)
                 if not d or json.encode(d[op.field])~=op.wanted or pending and pending.state~="queued" then return false end
                 local cancel=pending and (pending.base==json.encode(op.previous) or pending.base=="null")
                 if not cancel and (op.previous==nil or op.field=="location" and not destinations[op.previous]) then return false end
@@ -112,14 +112,14 @@ return function(Catalog,str,tagNames)
         return self.db:transaction(function()
             local group={}
             local active=d.location=="new" or d.location=="later" or d.location=="shortlist" or d.location=="feed"
-            if reading.auto_archive and active and not pendingChange(self,id,"location") then
+            if reading.auto_archive and active and not self:change(id,"location") then
                 group[1]=put(self,d,"location","archive")
             end
             local blocked=false
             if tag~="" then
                 local tags=withTag(d.tags,tag)
                 if #tags>#d.tags then
-                    local pending=pendingChange(self,id,"tags")
+                    local pending=self:change(id,"tags")
                     blocked=pending and pending.state~="queued"
                     if not blocked then group[#group+1]=put(self,d,"tags",tags,pending) end
                 end
@@ -172,17 +172,25 @@ return function(Catalog,str,tagNames)
         end
         return rows,page,pages
     end
-    function Catalog:pendingEdits(send,progress,limit)
-        return self.db:query([[SELECT * FROM changes WHERE state IN ('queued','sending')
-            AND ((field='reading_progress' AND ?=1) OR (field!='reading_progress' AND ?=1))
-            ORDER BY at,id,field LIMIT ?]],progress and 1 or 0,send and 1 or 0,limit)
+    -- Snapshot only IDs. A long sync visits each document once, without
+    -- keeping a second copy of every note or chasing new page turns.
+    local eligible=[[ FROM changes WHERE state IN ('queued','sending')
+        AND ((field='reading_progress' AND ?=1) OR (field!='reading_progress' AND ?=1))]]
+    function Catalog:pendingDocuments(send,progress)
+        return self.db:query("SELECT id"..eligible.." GROUP BY id ORDER BY min(at),id",
+            progress and 1 or 0,send and 1 or 0)
+    end
+    function Catalog:pendingEdits(id,send,progress)
+        return self.db:query("SELECT *"..eligible.." AND id=? ORDER BY field",
+            progress and 1 or 0,send and 1 or 0,id)
     end
 
     -- Network reads yield to the library. A user can undo or replace a queued
     -- edit before the response comes back. Never upload that stale snapshot.
     function Catalog:matchesChange(op)
-        local row=pendingChange(self,op.id,op.field)
+        local row=self:change(op.id,op.field)
         return row and row.state==op.state and row.wanted==op.wanted and row.base==op.base
+            and row.observed==op.observed and row.sent==op.sent
     end
 
     function Catalog:confirmChange(op,value)
@@ -196,12 +204,26 @@ return function(Catalog,str,tagNames)
         self:setChange(op,nil)
     end
 
-    function Catalog:unsent(op)
-        self.db:query([[UPDATE changes SET state='queued',sent=NULL,observed=NULL,reason=NULL
-            WHERE id=? AND field=? AND state='sending']],op.id,op.field)
+    -- Journal the exact PATCH together before the network worker can run.
+    function Catalog:beginSend(id,body,current)
+        self.db:transaction(function()
+            for field,value in pairs(body) do
+                self.db:query([[UPDATE changes SET state='sending',observed=?,sent=?
+                    WHERE id=? AND field=?]],json.encode(current[field]),json.encode(value),id,field)
+            end
+        end)
     end
 
-    function Catalog:setChange(op,state,reason,observed,sent)
+    function Catalog:unsent(id,body)
+        self.db:transaction(function()
+            for field in pairs(body) do
+                self.db:query([[UPDATE changes SET state='queued',sent=NULL,observed=NULL,reason=NULL
+                    WHERE id=? AND field=? AND state='sending']],id,field)
+            end
+        end)
+    end
+
+    function Catalog:setChange(op,state,reason,observed)
         self.db:transaction(function()
             if state then
                 if state=="review" then
@@ -212,8 +234,8 @@ return function(Catalog,str,tagNames)
                         end
                     end
                 end
-                self.db:query([[UPDATE changes SET state=?,reason=?,observed=?,sent=coalesce(?,sent)
-                    WHERE id=? AND field=?]],state,reason,observed,sent,op.id,op.field)
+                self.db:query([[UPDATE changes SET state=?,reason=?,observed=?
+                    WHERE id=? AND field=?]],state,reason,observed,op.id,op.field)
             else
                 self.db:query("DELETE FROM changes WHERE id=? AND field=?",op.id,op.field)
             end
@@ -221,15 +243,20 @@ return function(Catalog,str,tagNames)
         end)
     end
 
-    function Catalog:resolve(id,field,keep)
-        local op=assert(self.db:one("SELECT * FROM changes WHERE id=? AND field=? AND state='review'",id,field))
+    function Catalog:resolve(op,keep)
+        if op.state~="review" or not self:matchesChange(op) then return false end
+        local current=json.encode(self:detail(op.id).remote[op.field])
+        if op.observed~="null" and op.observed~=current then
+            self:setChange(op,"review",op.reason,current)
+            return false
+        end
         if keep then
-            local current=assert(self:detail(id)).remote[field]
-            assert(current~=nil and json.encode(current)==op.observed,"refresh and review the current value")
-            self.db:query([[UPDATE changes SET base=?,state='queued',sent=NULL,reason=NULL
-                WHERE id=? AND field=?]],op.observed,id,field)
+            if op.observed=="null" then return false end
+            self.db:query([[UPDATE changes SET base=?,state='queued',sent=NULL,reason=NULL,observed=NULL
+                WHERE id=? AND field=?]],op.observed,op.id,op.field)
         else
             self:setChange(op,nil)
         end
+        return true
     end
 end

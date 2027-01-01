@@ -50,12 +50,16 @@ local function minutes(doc)
     if words and words>0 then return math.ceil(words/240) end
 end
 
-function Catalog:project(id)
+function Catalog:project(id,refreshed)
     local r=self.db:one("SELECT remote,tags FROM documents WHERE id=?",id)
     local doc=json.decode(r.remote)
     local saved=Time.parse(doc.saved_at) or Time.parse(doc.created_at)
     local moved=Time.parse(doc.last_moved_at) or saved
     for _,op in ipairs(self.db:query("SELECT * FROM changes WHERE id=?",id)) do
+        if refreshed and op.state=="review" then
+            self.db:query("UPDATE changes SET observed=? WHERE id=? AND field=?",
+                json.encode(doc[op.field]),id,op.field)
+        end
         if op.field~="reading_progress" then doc[op.field]=json.decode(op.wanted) end
         if op.field=="location" then moved=op.at end
     end
@@ -111,7 +115,7 @@ function Catalog:upsert(raw)
         WHERE (documents.updated IS NULL OR excluded.updated>=documents.updated)
         AND documents.remote!=excluded.remote]],id,encoded,stamp)
     local changed=self.db:one("SELECT changes() AS n").n>0
-    if changed then self:project(id) end
+    if changed then self:project(id,true) end
 end
 local function windowKey(section)
     return section=="feed" and "last_feed" or "last_sync"
@@ -254,7 +258,7 @@ end
 
 -- An article opened from an earlier batch can be absent from the latest
 -- preview. Refresh at most one such ID. Pending uploads already read it.
-function Catalog:positionOutsideWindow(current)
+function Catalog:positionOutsideWindow(current,send)
     local ids=Selection.windowIds(self)
     if not ids then return end
     if not current then
@@ -262,8 +266,10 @@ function Catalog:positionOutsideWindow(current)
         if not Position.supported(recent) then return end
         current=recent.id
     end
-    if self.db:one("SELECT 1 FROM ("..ids..") WHERE id=?",current)
-        or self.db:one("SELECT 1 FROM changes WHERE id=? AND field='reading_progress'",current) then return end
+    if self.db:one("SELECT 1 FROM ("..ids..") WHERE id=?",current) then return end
+    -- Upload checks already fetch this document, including its position.
+    if self.db:one([[SELECT 1 FROM changes WHERE id=? AND
+        (field='reading_progress' OR (?=1 AND state IN ('queued','sending')))]],current,send and 1 or 0) then return end
     return current
 end
 

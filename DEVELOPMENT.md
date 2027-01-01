@@ -97,7 +97,7 @@ python3 tests/tls.py
 KOWISE_TLS=1 KOWISE_STRESS=1 sh tests/package.sh
 ```
 
-[The TLS tests](tests/tls.py) use a temporary certificate authority, dummy credentials and a loopback server. They check authentication, certificate trust, expiration, hostnames, blocked redirects and binary downloads without authorization headers. Full and limited sync cases download an article, restart with pending archive and progress edits, verify both updates separately and pull a later reading position. The last command also runs these checks against the packaged plugin, including the GitHub redirect chain.
+[The TLS tests](tests/tls.py) use a temporary certificate authority, dummy credentials and a loopback server. They check authentication, certificate trust, expiration, hostnames, blocked redirects and binary downloads without authorization headers. Full and limited sync cases download an article, restart with pending edits, verify a combined archive and note update, then sync reading progress separately. The last command also runs these checks against the packaged plugin, including the GitHub redirect chain.
 
 [Signed update tests](tests/update.py) use a disposable key and the desktop KOReader LibreSSL build. They exercise [updater replacement](tests/update.lua), failed writes, interrupted startup, suspend, tampering and rejection of older or incompatible releases.
 

@@ -106,14 +106,23 @@ function Operations.execute(job,active,options,token)
         options.onBatchItem=function(id,completed,total)
             job:report({op="body",id=id,completed=completed,total=total})
         end
-        local sync=Sync.new(c,request)
+        -- Keep the checkpoint on a rate limit. Resume runs normal conflict
+        -- checks again instead of replaying the rejected request body.
+        local limited
+        local sync=Sync.new(c,function(q)
+            local response=request(q)
+            limited=response.code==429
+            return response
+        end)
         if plan.phase~="tags" then
             result=sync:run(options)
+            if limited and result.error then result.partial,result.error=result.error,nil end
             if result.error or result.partial or not active() then return result end
         end
         if normal[kind] then
             local err=sync:refreshTags(plan)
             if err=="Paused" then result.error=err
+            elseif limited and err then result.partial=err
             elseif err then result.message="Tag list incomplete: "..err end
         end
     end
