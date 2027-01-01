@@ -95,6 +95,112 @@ test("an unlimited dense library uses a resumable body pass that never advances 
     c:close()
 end)
 
+local function articles(n)
+    local docs={}
+    for i=1,n do docs[i]=item(("article-%03d"):format(i),{html_content="Text "..i}) end
+    return docs
+end
+
+test("a limited sync batches 50 downloads and resumes the final page without advancing previews",function()
+    local path=os.getenv("KOWISE_TMPDIR").."/limited-bodies.db"
+    local c=catalog(path)
+    local docs=articles(100)
+    local requests,pages=0,0
+    local pause=true
+    helpers.transport.fetch=function(q,token)
+        requests=requests+1
+        if q.op=="tags" then return listed({}) end
+        if q.op=="list" then
+            if q.location=="feed" then return listed({item("feed",{location="feed"})}) end
+            return listed(docs,"next-preview")
+        end
+        eq(q.op,"batch")
+        eq(q.location,"new")
+        local url=helpers.transport.prepare(q,token).url
+        assert(url:find("?limit=5&",1,true) and url:find("&location=new&",1,true))
+        assert(url:find("withHtmlContent=true&withRawSourceUrl=true",1,true))
+        local offset=tonumber(q.cursor) or 0
+        eq(offset,5*pages)
+        if offset==45 and pause then return {code=0,reason="Paused"} end
+        pages=pages+1
+        return listed({unpack(docs,offset+1,offset+5)},tostring(offset+5))
+    end
+    local h=helpers.machine(c)
+    h:start(nil,"sync")
+    assert(h.transferResult.resumable,h.transferResult.text)
+    eq(h.files:counts("active").ready,45)
+    c:close()
+    c=catalog(path)
+    h=helpers.machine(c)
+    pause=false
+    h:resumeTransfer()
+    assert(h.transferResult.complete,h.transferResult.text)
+    eq(pages,10)
+    eq(requests,14) -- two preview lists, ten pages, one interruption and tags
+    eq(h.files:counts("active").ready,50)
+    eq(h.files:copyCount(),50)
+    eq(c:window("library").streams[1].cursor,"next-preview")
+    eq(c:page({location="feed"}).count,1)
+    c:close()
+end)
+
+test("limited body pages stop on sparse matches, exhausted budget or oversize and finish by ID",function()
+    local cases={
+        {mode="sparse",pages=1,singles=14},
+        {mode="budget",pages=3,singles=9},
+        {mode="oversize",pages=1,singles=15},
+    }
+    for _,case in ipairs(cases) do
+        local c=catalog()
+        local f=files(c)
+        local docs=articles(20)
+        c.config:set("downloads","recent_count",15)
+        c:ingest(docs)
+        local pages,singles=0,0
+        local function api(q)
+            if q.op=="body" then
+                singles=singles+1
+                return listed({item(q.id,{html_content="Individual"})})
+            end
+            eq(q.op,"batch")
+            pages=pages+1
+            if case.mode=="oversize" then return {code=0,oversize=true} end
+            local i=pages*2
+            local second=case.mode=="sparse" and docs[16] or docs[i]
+            return listed({docs[i-1],second,docs[17],docs[18],docs[19]},tostring(pages))
+        end
+        local result=sync(c,api,{phase="files",files=f})
+        eq(result.error,nil)
+        eq(result.ready,15)
+        eq(pages,case.pages)
+        eq(singles,case.singles)
+        eq(f:copyCount(),15)
+        assert(f:readable(docs[15].id))
+        assert(not f:readable(docs[16].id))
+        c:close()
+    end
+end)
+
+test("queued and pinned downloads go first and small locations stay on individual requests",function()
+    local c=catalog()
+    local f=files(c)
+    local docs=articles(18)
+    for i=11,18 do docs[i].location="later" end
+    c:ingest(docs)
+    f:queue(docs[9].id)
+    f:pin(docs[10].id,true)
+    local calls={}
+    local result=sync(c,function(q)
+        eq(q.op,"body")
+        calls[#calls+1]=q.id
+        return listed({item(q.id,{html_content="Text"})})
+    end,{phase="files",files=f})
+    eq(calls[1],docs[9].id)
+    eq(calls[2],docs[10].id)
+    eq(result.ready,18)
+    c:close()
+end)
+
 test("requests bind credentials to Reader and verify TLS identity and media destinations",function()
     local t=require("kowise/transport")
     assert(t.matches("readwise.io",{"readwise.io"}))

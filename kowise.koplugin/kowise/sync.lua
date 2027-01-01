@@ -270,6 +270,12 @@ function Sync:send(op,result)
     review("Reader returned a different value")
 end
 
+local bodyPageSize=5
+
+local function batchable(job)
+    return job and (job.priority or 0)==0 and (job.pinned or 0)==0
+end
+
 function Sync:download(options,result)
     local plan,files=options.plan,options.files
     local scope,list=plan.scope,plan.ids
@@ -304,38 +310,70 @@ function Sync:download(options,result)
         if reason=="Paused" then return reason end
         if ok then return files:trim(options.process,nil,keep,location) end
     end
-    local function batches(location)
+    local tried={}
+    local function batchScan(job)
+        if list or not batchable(job) or (scope~="active" and scope~="library") then return end
+        local location=job.location
+        if tried[location] or remaining<2 then return end
+        tried[location]=true
+
         local key="body_scan_"..location
-        local state=self.c:state(key) or {seen={}}
-        repeat
-            local response=self.request({op="batch",location=location,cursor=state.cursor,
-                label="Preparing "..(location=="new" and "Inbox" or location)..": "..result.ready.." ready"})
+        if plan[key]~=nil then return plan[key] end
+        if remaining<2*bodyPageSize then return end
+
+        -- Only an unrestricted inventory can reuse a location cursor across syncs.
+        local limit=location=="archive" and "archived_count" or "recent_count"
+        if cap==0 and self.c.config.downloads[limit]==0 then
+            if not files:dense(location) then return end
+            return self.c:state(key) or {seen={}}
+        end
+
+        -- A limited selection gets at most one page per five eligible IDs.
+        -- Keep the cursor and the remaining budget with this task only.
+        local count=files:batchCount(scope,location)
+        if count<2*bodyPageSize then return end
+        return {seen={},pagesLeft=math.floor(count/bodyPageSize)}
+    end
+    local function batches(location,state)
+        local key="body_scan_"..location
+        local function checkpoint(nextState)
+            if not state.pagesLeft then return self.c:saveState(key,nextState) end
+            plan[key]=nextState or false -- Resume must not restart a sparse scan.
+            self.c:saveState("paused_job",plan)
+        end
+        while true do
+            local response=self.request({op="batch",location=location,cursor=state.cursor,page_size=bodyPageSize,
+                completed=plan.attempted or 0,total=total,
+                label=("Preparing %s (%d / %d)"):format(Options.locations[location],plan.attempted or 0,total)})
             if not validPage(response) then
-                if response.oversize or response.code==400 or response.code==410 then
-                    self.c:saveState(key,nil)
-                    break -- finish with individual requests
-                end
+                if response.oversize or response.code==400 or response.code==410 then break end
                 return response.reason or "Batch interrupted"
             end
+            local matches=0
             for _,raw in ipairs(response.data.results) do
+                -- The selection can change while a request or conversion is running.
                 local job=files:jobs(scope,1,raw.id)[1]
-                if job then
-                    local err=take(raw,job.location)
+                if batchable(job) and job.location==location and raw.location==location then
+                    if options.onBatchItem then options.onBatchItem(raw.id,plan.attempted or 0,total) end
+                    local err=take(raw,location)
                     if err then return err end
-                    if remaining<=0 then return end
+                    matches=matches+1
+                    if remaining<=0 then break end
                 end
             end
-            local cursor=response.data.nextPageCursor
-            if type(cursor)~="string" or cursor=="" or state.seen[cursor] then
-                self.c:saveState(key,nil)
-                break
+            -- One match costs as many requests as asking for it directly.
+            if state.pagesLeft then
+                state.pagesLeft=state.pagesLeft-1
+                if matches<2 or state.pagesLeft==0 then break end
             end
+            local cursor=response.data.nextPageCursor
+            if remaining<=0 or type(cursor)~="string" or cursor=="" or state.seen[cursor] then break end
             state.seen[cursor]=true
             state.cursor=cursor
-            self.c:saveState(key,state)
-        until remaining<=0
+            checkpoint(state)
+        end
+        checkpoint(nil)
     end
-    local tried={}
     local i=0
     local function nextJob()
         if not list then return files:jobs(scope,1)[1] end
@@ -348,20 +386,9 @@ function Sync:download(options,result)
     while remaining>0 do
         local job=nextJob()
         if not job then break end
-        local loc=job.location
-        -- A location batch has its own cursor. In limited mode it could walk
-        -- the entire account looking for a handful of particular IDs.
-        local key=loc=="archive" and "archived_count" or "recent_count"
-        local dense=cap==0 and self.c.config.downloads[key]==0 and not list
-            and remaining>=10 and (scope=="active" or scope=="library")
-            and (loc=="new" or loc=="later" or loc=="shortlist" or loc=="archive")
-            and not tried[loc] and (job.priority or 0)==0 and (job.pinned or 0)==0
-        if dense then
-            dense=files:dense(loc)
-            tried[loc]=true
-        end
-        if dense then
-            local err=batches(loc)
+        local scan=batchScan(job)
+        if scan then
+            local err=batches(job.location,scan)
             if err then return err end
         else
             -- Allow space for the Reader JSON envelope around a large article.

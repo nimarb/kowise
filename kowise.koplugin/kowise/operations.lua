@@ -103,6 +103,9 @@ function Operations.execute(job,active,options,token)
         if kind=="prepare" and not options.resuming then files:retry(plan.scope,true) end
         local request=Runner.new(c,Runner.worker(token,active,job))
         options.process=process
+        options.onBatchItem=function(id,completed,total)
+            job:report({op="body",id=id,completed=completed,total=total})
+        end
         local sync=Sync.new(c,request)
         if plan.phase~="tags" then
             result=sync:run(options)
