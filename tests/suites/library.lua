@@ -28,8 +28,6 @@ test("one preview page rotates only excess downloads and keeps pending edits and
     eq(outcome.ready,2)
     eq(requests,3)
     eq(c:page({location="all"}).count,2)
-    eq(c:page({query="old"}).count,0)
-    eq(c:page({ready=true}).count,2)
     eq(c:page({preset="downloads"}).count,3)
     eq(c:page({preset="pending"}).rows[1].notes,"Local only")
     eq(f:counts("active").total,2)

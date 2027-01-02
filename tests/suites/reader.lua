@@ -465,15 +465,11 @@ test("Archive & next follows the saved view across missing copies and never wrap
     eq(c:nextReady(view,"lost01",available).id,"lost47")
     eq(c:nextReady(view,"lost47",available),nil)
     eq(view.anchor,"lost01")
-    local outside=item("lost02a",{html_content="Outside the preview"})
-    assert(f:save(outside))
-    c.config:set("library","locations",{"inbox"})
-    c.config:set("library","preview_limit",2)
-    helpers.sync(c,function()return helpers.listed({docs[1],docs[47]},"next")end)
-    view.ready=true
-    eq(c:page(view).count,2)
-    assert(c:page({preset="downloads"}).count>2)
-    eq(c:nextReady(view,"lost01",available).id,"lost47")
+    helpers.saved(c,item("lost02a",{location="feed",html_content="Feed"}))
+    local mixed={preset="downloads",query="lost",sort="title"}
+    eq(c:nextReady(mixed,"lost01",available).id,later.id)
+    c.config:set("library","feed_mode","read")
+    eq(c:nextReady(mixed,"lost01",available).id,"lost02a")
     c:close()
 end)
 

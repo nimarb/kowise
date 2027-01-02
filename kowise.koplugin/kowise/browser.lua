@@ -45,6 +45,13 @@ end
 local function pct(d)
     if d.fraction and d.fraction>0 then return math.floor(d.fraction*100+0.5).."%" end
 end
+local function allDownloads(v)
+    return v.preset=="downloads" and (not v.location or v.location=="all")
+        and not v.category and not v.tag and not v.scope
+end
+local function matchCount(n)
+    return n..(n==1 and " match" or " matches")
+end
 function Browser:init()
     self:configure()
     self:restoreTab(self.catalog:state("view"))
@@ -86,6 +93,9 @@ function Browser:onBack()
     if prior then
         self.mode,self.selected,self.sheet_page=unpack(prior,1,3)
         self:rebuild()
+    elseif self.view.previousSearch then
+        self.view=self.view.previousSearch
+        self:home()
     else
         self.catalog:saveState("view",self.view)
         UI:close(self)
@@ -158,7 +168,7 @@ function Browser:open(id,entry)
 end
 
 function Browser:tapArticle(d)
-    local feed=self.view.location=="feed"
+    local feed=d.location=="feed"
     if feed and self.catalog.config.library.feed_mode=="triage" then return self:push("detail",d.id) end
     if State.canOpen(d) then return self:open(d.id) end
     if not feed or not State.canQueue(d) or not self:canDownloadNow() then return self:push("detail",d.id) end
@@ -203,20 +213,21 @@ function Browser:library()
     local page=self.catalog:page(v)
     v.page=page.page
     v.anchor=nil
+    self.firstArticle=page.rows[1] and page.rows[1].id
     local m={page=page.page,pages=page.pages,rows={},tabs={}}
     local libraryStatus=self.catalog:status()
     m.header={button("Menu",function()self:push("actions")end,.30),
         button("KOWise",function()self:push("settings")end,.40,true,24),
         {text=self.host.transfer and "Syncing" or self.catalog:state("paused_job") and "Resume" or "Sync",
             width=.19,bold=true,tap=function()self:quickSync()end,hold=function()self:push("sync")end},
-        rightButton("×",function()self:onBack()end,false,27)}
+        rightButton(v.previousSearch and "‹" or "×",function()self:onBack()end,false,27)}
     for i,tab in ipairs(self.catalog.config.library.tabs) do
         local b=button(tab.name,function()self:selectTab(tab)end)
         b.hold=function()self:push("editTab",i)end
         b.active=tab.name==v.tab
         if b.active and self:matchesTab(v,tab) then
             -- Temporary results must not replace the tab's reading position.
-            self.tabAnchors[tab.name]=page.rows[1] and page.rows[1].id
+            self.tabAnchors[tab.name]=self.firstArticle
         end
         m.tabs[i]=b
     end
@@ -242,6 +253,9 @@ function Browser:library()
         m.tabs={button("Select page",function()Actions.pickPage(self,page.rows)end),
             button("Clear selection",function()self.picks={} self:rebuild()end)}
         m.tools=nil
+    elseif v.query then
+        local matches=matchCount(page.count)
+        m.summary=allDownloads(v) and "All downloads · "..matches or matches.." / "..page.offline.." downloaded"
     else
         m.more=self:batchState().more
         m.summary=("%d %s / %d DL'd / %d pending"):format(
@@ -266,7 +280,12 @@ function Browser:library()
             r.more=r.tap
         end
     end
-    if page.count==0 then
+    if page.count==0 and v.query then
+        local offer=self:downloadSearch()
+        m.empty="No matches in this view"
+        m.hint=offer and offer.title.." · "..offer.sub or "Edit search"
+        m.emptyTap=offer and offer.tap or function()self:search()end
+    elseif page.count==0 then
         local library,feed=self.catalog:window("library"),self.catalog:window("feed")
         local synced=library or feed
         local loaded=v.location=="feed" and feed or library and Sources.selected(library.source)[v.location]
@@ -417,6 +436,9 @@ function Browser:buildModel()
         end,.25,true)
     end
     if m.pages==1 and not m.more then
+        if self.mode=="library" and self.view.query and m.summary then
+            m.footer={button(nil,nil,.05),button(m.summary,nil,.90,nil,15)}
+        end
         if undo and not m.header[3] then
             undo.width=.19
             m.header[3]=undo
@@ -468,9 +490,18 @@ function Browser:search(within)
     local title=mode=="notes" and "Search notes and highlights" or mode=="text" and "Search article text"
         or "Search title, author, site or tag"
     self:input(title,self.view.query,function(s)
-        self.view.query=s~="" and s or nil
-        self.view.within=mode
-        self.view.page=1
+        local v=self.view
+        if s:find("%S") then
+            if not v.query then v.searchAnchor=self.firstArticle end
+            v.query,v.page,v.anchor=s,1,nil
+        else
+            v=v.previousSearch or v
+            v.query,v.anchor,v.searchAnchor=nil,v.searchAnchor,nil
+            self.view=v
+        end
+        -- Hiding Continue reading changes page capacity. This is a new result
+        -- set, so don't re-anchor it to the old first row during reflow.
+        v.within,v.size=mode,nil
         self:home()
     end)
 end
@@ -504,7 +535,7 @@ function Browser:filter()
     local v=self.view
     local downloaded=v.ready or v.preset=="downloads"
     local function apply(key,offline)
-        -- Downloaded alone spans all batches. Combined, it narrows the selected list.
+        -- Use the dedicated preset when no other preset needs the slot.
         if offline and not key and not v.scope then
             key,offline="downloads",nil
         end
@@ -512,7 +543,10 @@ function Browser:filter()
         self:setView(v)
     end
     local rows={
-        row("Clear filters","Reset this section",function()self:setView({location=v.location,tab=v.tab})end),
+        row("Clear filters","Reset this section",function()
+            local base=v.previousSearch or v
+            self:setView({location=base.location,tab=base.tab,anchor=self.tabAnchors[base.tab]})
+        end),
         row("Downloaded",downloaded and "On" or "Off",function()
             if v.preset=="downloads" then return apply(nil,false) end
             apply(v.preset,not downloaded)
@@ -725,6 +759,22 @@ function Browser:savedViews(choose)
     return "My views",rows
 end
 
+-- Count only when displaying the shortcut. Keep one return point, including
+-- when the reader closes and reopens the browser after reading a result.
+function Browser:downloadSearch()
+    local v=self.view
+    if not v.query or allDownloads(v) then return end
+    local all={location="all",preset="downloads",query=v.query,within=v.within,sort=v.sort,reverse=v.reverse}
+    local count=self.catalog:count(all)
+    if count==0 then return end
+    return row("Search all downloads",matchCount(count),function()
+        v.anchor=self.firstArticle
+        all.previousSearch=v.previousSearch or v
+        self.view=all
+        self:home()
+    end)
+end
+
 function Browser:searchIn()
     local c=self.catalog
     local ready=c.config.library.index_article_text
@@ -736,6 +786,7 @@ function Browser:searchIn()
         local n=c:indexStatus()
         rows[#rows+1]=row("Article text",n.done.." of "..n.total.." HTML articles indexed",function()self:search("text")end)
     end
+    rows[#rows+1]=self:downloadSearch()
     return "Search in",rows
 end
 
