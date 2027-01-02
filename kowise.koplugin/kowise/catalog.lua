@@ -181,6 +181,11 @@ function Catalog:detail(id)
     return row
 end
 
+function Catalog:count(view)
+    local clause,args=Selection.matching(self,view)
+    return self.db:one("SELECT count(*) AS n"..clause,unpack(args)).n
+end
+
 function Catalog:page(view)
     local clause,args,order=Selection.matching(self,view)
     local totals=self.db:one("SELECT count(*) AS n,count(CASE WHEN f.state='ready' THEN 1 END) AS offline"..clause,unpack(args))
@@ -276,8 +281,12 @@ function Catalog:nextReady(view,id,available)
     -- Rank only downloaded candidates plus the anchor. Never walk one
     -- library page at a time through thousands of online-only articles.
     local clause,args,order=Selection.matching(self,view)
+    -- Mixed download lists can contain Feed items. Keep the current article
+    -- as an anchor, but never auto-open an action-only item.
+    local ready="f.state='ready'"
+    if self.config.library.feed_mode=="triage" then ready=ready.." AND coalesce(d.location,'')!='feed'" end
     local sql="WITH ranked AS (SELECT d.id,f.path,row_number() OVER (ORDER BY "..order..") AS pos"..
-        clause..[[ AND (f.state='ready' OR d.id=?))
+        clause.." AND (("..ready..[[) OR d.id=?))
         SELECT id,path FROM ranked WHERE pos>(SELECT pos FROM ranked WHERE id=?)
         ORDER BY pos LIMIT 32]]
     repeat

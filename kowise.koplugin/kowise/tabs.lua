@@ -62,7 +62,8 @@ return function(Browser,row,filters,presets)
     end
 
     function Browser:restoreTab(previous)
-        self.tabAnchors=previous and previous.tabAnchors or {}
+        local origin=previous and (previous.previousSearch or previous)
+        self.tabAnchors=origin and origin.tabAnchors or {}
         local config=self.catalog.config
         local first=config.library.tabs[1]
         local tab=previous and self:currentTab(previous)
@@ -74,6 +75,8 @@ return function(Browser,row,filters,presets)
         end
         -- Returning from the reader keeps the exact result set for the open article.
         if previous and previous.anchor and (tab or not previous.tab) then
+            -- A temporary search can have a different sort from the underlying tab.
+            if previous.query then self.view=previous return end
             return self:applyOrder(previous)
         end
         local view=tabView(tab or first)

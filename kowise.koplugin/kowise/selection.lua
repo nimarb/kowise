@@ -74,9 +74,18 @@ function Selection.downloads(scope,c)
     return "d.id IN ("..table.concat(ids," UNION ")..") AND coalesce(f.state,'')!='removed'"
 end
 
-function Selection.limited(view)
-    return not (view.preset=="downloads" or view.scope
+local function usesWindow(view)
+    return not (view.ready or view.preset=="downloads" or view.scope
         or view.preset=="pinned" or view.preset=="pending" or view.preset=="notebook")
+end
+
+local function includeDownloads(view)
+    return view.preset=="continue" or view.query and view.query:find("%S")
+end
+
+-- Only ordinary preview lists can turn the page into another batch.
+function Selection.limited(view)
+    return usesWindow(view) and not includeDownloads(view)
 end
 
 function Selection.ascending(view)
@@ -93,8 +102,12 @@ function Selection.matching(self,view)
         where[#where+1]=expr
         for _,value in ipairs({...}) do args[#args+1]=value end
     end
-    if Selection.limited(view) then
+    if usesWindow(view) then
         local ids=Selection.windowIds(self)
+        if ids and includeDownloads(view) then
+            -- Keep the initial preview's ORDER BY and LIMIT inside the union.
+            ids="SELECT id FROM ("..ids..") UNION SELECT id FROM files WHERE state='ready'"
+        end
         if ids then filter("d.id IN ("..ids..")") end
     end
     if view.scope then
@@ -123,7 +136,7 @@ function Selection.matching(self,view)
     if view.ready or view.preset=="downloads" then filter("f.state='ready'") end
     if view.category then filter("d.category=?",view.category) end
     if view.tag then filter("EXISTS(SELECT 1 FROM labels WHERE document=d.id AND name=?)",view.tag) end
-    if view.query and view.query~="" then
+    if view.query and view.query:find("%S") then
         if view.within=="notes" then
             filter([[ (instr(lower(coalesce(d.notes,'')),lower(?))>0 OR EXISTS(SELECT 1 FROM notebook n
                 LEFT JOIN child_notes x ON x.parent=n.external_id WHERE n.parent=d.id
